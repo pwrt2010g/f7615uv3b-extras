@@ -1,4 +1,4 @@
-1f632b0aced86316343d0915655ff22e  .gitattributes
+208fb49fbb13a2d59656cdbed5c36daf  .gitattributes
 f9dc926164a74695b6db123eab14d65b  .reuse/dep5
 49b96ee0030d26605d34bd530c1e9740  01-补丁/00-README-补丁说明.md
 d7580aab75e8597bb15c32fcb17ed4bf  01-补丁/01-mtwifi驱动/099-zte-linux-7.3-mt7916-compat.patch
