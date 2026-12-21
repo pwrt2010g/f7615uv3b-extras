@@ -9,13 +9,17 @@ mapfile -d '' -t FILES < <(git -c core.quotepath=false ls-files -z --cached --ot
 # 1. manifest: one assertion per line
 n=$(wc -l < MD5SUMS.txt | tr -d ' ')
 if md5sum -c --quiet MD5SUMS.txt >/dev/null 2>&1; then P=$((P+n)); echo "ok  MD5SUMS.txt: $n assertions"; else fail "MD5SUMS.txt"; fi
-# 2. SPDX per self-authored file
+# 2. SPDX coverage: header or .reuse/dep5
+mapfile -t DEPCOV < <(python3 scripts/spdx_dep5.py .reuse/dep5 "${FILES[@]}")
+in_dep() { local x; for x in "${DEPCOV[@]:-}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+hs=0; hd=0
 for f in "${FILES[@]}"; do
-  case "$f" in *.patch|*.diff|*.json|*.yml|*.yaml|LICENSE|THIRD-PARTY.md|*SUMS.txt|.gitignore) continue;; esac
-  case "$f" in *.md|*.txt|*.js|*.uc|*.lua|*.css|*.htm|*.html|*.svg|*.py|*.c|*.h) ;;
-    *) continue;; esac
-  if grep -q "SPDX-License-Identifier" "$f" 2>/dev/null; then P=$((P+1)); else fail "missing SPDX: $f"; fi
+  case "$f" in *.patch|*.diff|*.itb|*.png|*.ko|*.bin|*.gz) continue;; esac
+  if grep -q "SPDX-License-Identifier" "$f" 2>/dev/null; then hs=$((hs+1)); P=$((P+1))
+  elif in_dep "$f"; then hd=$((hd+1)); P=$((P+1))
+  else fail "missing SPDX/dep5: $f"; fi
 done
+echo "ok  SPDX coverage: $hs header + $hd dep5 = $((hs+hd)) files"
 # 3. privacy
 PAT='(223\.166\.[0-9]+\.[0-9]+|139\.226\.[0-9]+\.[0-9]+|2408:[0-9a-f]{4}:[0-9a-f]{4}:|f8:de:73:6b:22:85|f8:58:28:b8:3a|([Ll][Oo][Ii][Dd]|逻辑 ?ID)[^0-9]{0,24}137975|137975[^0-9]{0,12}(LOID|逻辑))'
 for f in "${FILES[@]}"; do
@@ -59,5 +63,13 @@ chk "version log mentions 104 rename" 'grep -q "104-mgmt-txpwr-decl" 04-版本�
 chk "cleanroom script executable" '[ -x scripts/check_cleanroom.sh ]'
 chk "workflow present" '[ -s .github/workflows/gate.yml ]'
 chk "no firmware binaries tracked" '[ -z "$(git ls-files | grep -E "\.(itb|bin|ko|so)$")" ]'
+chk "unit test present" '[ -s tests/unit/test_ppe_ib1.c ]'
+if [ -f tests/unit/test_ppe_ib1.c ]; then
+  if gcc -std=c11 -O2 -Wall -Wextra -Werror tests/unit/test_ppe_ib1.c -o /tmp/unit_ppe 2>/dev/null && out=$(/tmp/unit_ppe); then
+    u=$(echo "$out" | sed -n 's/.*PASS=\([0-9]*\).*/\1/p'); P=$((P+u)); echo "ok  unit test: $u assertions"
+  else fail "unit test"; fi
+fi
+chk "dep5 present" '[ -s .reuse/dep5 ]'
+chk "spdx_dep5.py executable" '[ -x scripts/spdx_dep5.py ]'
 echo "RESULT: PASS=$P FAIL=$F"
 [ "$F" -eq 0 ]

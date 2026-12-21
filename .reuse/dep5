@@ -1,0 +1,19 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: f7615uv3b-extras
+Source: https://github.com/pwrt2010g/f7615uv3b-extras
+
+Files: *.patch
+Copyright: upstream authors and 2026 pwrt2010g
+License: GPL-2.0-or-later
+
+Files: *.json
+Copyright: 2026 pwrt2010g
+License: GPL-2.0-or-later
+
+Files: *SUMS.txt .reuse/dep5 scripts/spdx_dep5.py
+Copyright: 2026 pwrt2010g
+License: CC-BY-SA-4.0
+
+Files: 02-自建组件/root/etc/config/*
+Copyright: 2026 pwrt2010g
+License: GPL-2.0-or-later
