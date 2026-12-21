@@ -1,4 +1,5 @@
 #!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-or-later
 # Ensure the rpcd "luci" ucode object is registered after boot.
 # On slow/loaded boots rpcd may fail to load it; restart rpcd once if missing.
 

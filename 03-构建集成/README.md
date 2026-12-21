@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 构建集成文件
 
 按目录名放回 ZWRT 源码树 `package/zte/`，再 `make` 即可。

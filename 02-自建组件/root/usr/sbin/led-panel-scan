@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # F7615UV3b front panel LED scanner (ZX279133, p0 lines)
 #   power : 513 low, 514 high
 #   wlan  : 512 high, 514 low

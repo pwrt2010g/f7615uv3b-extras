@@ -1,6 +1,7 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # ZTE F7615UV3b（ZX279133 + MT7916）补丁 / 自建组件合集
 
-> 固件本体见：<https://github.com/pwrt2010g/ZTE-F7615uv3b--Wrt>（Releases 提供 v29 – v33）
+> 固件本体见：<https://github.com/pwrt2010g/ZTE-F7615uv3b--Wrt>（Releases：`v30`（含 v29 + v30 资产）、`v31`、`v32`、`v33`，每个 Release 附 `sha256sums.txt`）
 > 本仓库是固件之外的配套资源，只针对 **F7615UV3b**，与 `xg2010g` / `xg2010g-extras` 互不影响。
 
 ## 目录
@@ -16,7 +17,7 @@
 
 - 源码：`fxfall/ZWRT`，合并上游 `ad4ee5a`（Linux 7.3.8）后的本地树
 - 固件：v33（HE160 → 36-64 / 160MHz；HE80 → 149-165 / 80MHz；2.4G 自动信道保 40MHz）
-- 补丁编号与 ZWRT 现有 0xx 系列不冲突：本地新增为 `100-mgmt-txpwr-decl`、`102`、`103`
+- 补丁编号与 ZWRT 现有 0xx 系列不冲突：本地新增为 `104-mgmt-txpwr-decl`（原 100- 与上游 `100-zte-woe-0cpu-offload` 重号，2026-12-21 改名）、`102`、`103`
 
 ## 使用
 

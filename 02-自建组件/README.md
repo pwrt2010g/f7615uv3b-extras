@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 自建组件（overlay）
 
 `root/` 对应路由器根目录 `/`，可直接覆盖到 `target/linux/zte/base-files/`，或打包进固件。

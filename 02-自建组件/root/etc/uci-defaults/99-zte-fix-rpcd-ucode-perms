@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
 # The package build leaves /usr/share/rpcd/ucode/* world-writable (666);
 # rpcd then refuses to load the LuCI ubus object.  Fix the modes before
 # rpcd starts.  uci-defaults removes this script after a successful run.

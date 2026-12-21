@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 补丁说明（F7615UV3b / MT7916 + ZX279133）
 
 基线：ZWRT（ImmortalWrt 25.12，Linux 7.3.8，MT7916 mtwifi 7.6.7.3 私有驱动）
@@ -7,7 +8,7 @@
 | 补丁 | 来源 | 作用 |
 |---|---|---|
 | `099-zte-linux-7.3-mt7916-compat.patch` | 上游自带，本地微调 | 让 mtwifi 7.6.7.3 在 Linux 7.3 上编译通过：`ccflags-y` 带入 EXTRA_CFLAGS，补 `netif_rx_ni`、`from_timer`、`strncpy` 等新旧内核差异 |
-| `100-mgmt-txpwr-decl.patch` | 本地新增 | 在 `ap_cfg.c`、`cmm_cfg.c` 中前置声明 `wtbl_update_pwr_offset()`，修复 `MGMT_TXPWR_CTRL` 打开后的隐式声明编译错误 |
+| `104-mgmt-txpwr-decl.patch`（2026-12-21 由 `100-` 改名，避免与上游 `100-zte-woe-0cpu-offload` 重号） | 本地新增 | 在 `ap_cfg.c`、`cmm_cfg.c` 中前置声明 `wtbl_update_pwr_offset()`，修复 `MGMT_TXPWR_CTRL` 打开后的隐式声明编译错误 |
 | `100-zte-woe-0cpu-offload.patch` | ZWRT 上游自带 | WOE（Wi-Fi 卸载引擎）绑 CPU0，配合 ZX279133 NPU 做无线硬件转发 |
 | `101-zte-fix-dbdc-wds-and-mbss-wext.patch` | ZWRT 上游自带 | DBDC 下 WDS 与 MBSS 的 wext 接口修复 |
 | `102-zte-wnm-enable-dbdc.patch` | 本地新增 | 在 `multi_profile.c` 增加 `WNMEnable` 合并规则。DBDC 双频合并 profile 时原来只保留第一个频段的值，导致 5G 的 802.11v（BTM）失效 |
