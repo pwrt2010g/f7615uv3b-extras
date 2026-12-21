@@ -13,6 +13,8 @@
 | `etc/uci-defaults/97-zte-lan1-led` | 755 | 2.5G（lan1）指示灯随链路/流量联动 |
 | `etc/uci-defaults/98-zte-wireless-cleanup` | 755 | 清理重复 SSID / 多余无线配置 |
 | `etc/uci-defaults/99-zte-fix-rpcd-ucode-perms` | 755 | 固化 `/usr/share/rpcd/ucode/` 下脚本权限为 644 |
+| `etc/rc.d/S95led-panel` | 链接 | → `../init.d/led-panel`，开机启动 LED 服务 |
+| `etc/rc.d/S99rpcd-luci-watch` | 链接 | → `../init.d/rpcd-luci-watch`，开机启动 rpcd 自愈 |
 | `usr/sbin/mesh-ctl` | 755 | Mesh 后端：主/子角色、回传方式、WDS 对端、K/R/V 同步、设备列表 |
 | `usr/sbin/led-panel-scan` | 755 | 面板 LED 扫描/测试工具（配合全亮测试） |
 | `usr/share/luci/menu.d/luci-app-mesh.json` | 644 | 「网络 → Mesh 组网」菜单 |

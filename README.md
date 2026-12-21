@@ -8,7 +8,7 @@
 | 目录 | 内容 | 文件数 |
 |---|---|---:|
 | `01-补丁/` | MT7916 mtwifi 驱动补丁 6 件（含 ZWRT 上游自带 2 件）、ZX279133 PCIe 内核补丁、F7615UV3b 的 DTS、以及本地整包改动 diff | 11 |
-| `02-自建组件/` | `root/` 为 overlay 结构（对应路由器 `/`）：Mesh 组网页面（前端 + menu + acl + CGI + mesh-ctl）、LED 面板页面与扫描脚本、rpcd 自愈、首次开机 uci-defaults | 16 |
+| `02-自建组件/` | `root/` 为 overlay 结构（对应路由器 `/`）：Mesh 组网页面（前端 + menu + acl + CGI + mesh-ctl）、LED 面板页面与扫描脚本、rpcd 自愈、首次开机 uci-defaults、rc.d 启动链接 | 18 |
 | `03-构建集成/` | 需要放回 ZWRT 源码树 `package/zte/` 的文件：`zte-mtwifi-dat`（含 WNM/WDS/信道逻辑）、功率上报、caldata 脚本、默认 LAN IP、mtwifi 前端 | 9 |
 | `04-版本记录/` | v1 – v33 迭代记录（每版解决了什么） | 1 |
 
