@@ -1,0 +1,2 @@
+config panel 'main'
+	option los_detect '1'

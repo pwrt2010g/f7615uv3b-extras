@@ -1,0 +1,122 @@
+#!/bin/sh
+# F7615UV3b front panel LED scanner (ZX279133, p0 lines)
+#   power : 513 low, 514 high
+#   wlan  : 512 high, 514 low
+#   los   : red, 515 high / 517 low (steady, holds 100% duty)
+#   phone : 515 high, 516 low
+# power and wlan share line 514, so they alternate; all other lamps are
+# driven independently at full duty.
+A=512
+B=513
+C=514
+E=515
+F=516
+G=517
+
+for g in $A $B $C $E $F $G; do
+	[ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export
+	echo in > /sys/class/gpio/gpio$g/direction
+done
+
+set_los() {
+	if [ "$LOS" = 1 ]; then
+		# los lamp (red): 515 high / 517 low, held at full duty
+		echo out > /sys/class/gpio/gpio$E/direction
+		echo 1 > /sys/class/gpio/gpio$E/value
+		echo out > /sys/class/gpio/gpio$G/direction
+		echo 0 > /sys/class/gpio/gpio$G/value
+	else
+		echo in > /sys/class/gpio/gpio$G/direction
+		echo in > /sys/class/gpio/gpio$E/direction
+	fi
+}
+
+# los detection is enabled by default, can be turned off in LuCI (led-panel)
+los_enabled() {
+	det=$(uci -q get led-panel.main.los_detect 2>/dev/null)
+	[ -z "$det" ] && det=1
+	[ "$det" = 1 ]
+}
+
+# background LOS poller (avoid stalling the scan)
+# prefer DDM rx power (works in any PON mode); fall back to status LOS bit
+(
+	while :; do
+		if ! los_enabled; then
+			echo "LOS=0" > /tmp/led-los
+			sleep 2
+			continue
+		fi
+		rx=$(zte-ponctl ddm 2>/dev/null | grep -o "rx_power_dbm=[-0-9.]*" | head -1 | cut -d= -f2)
+		if [ -n "$rx" ]; then
+			los=0
+			awk "BEGIN{exit !($rx <= -30)}" 2>/dev/null && los=1
+			echo "LOS=$los" > /tmp/led-los
+		else
+			zte-ponctl status 2>/dev/null | grep -o "LOS=[01]" | head -1 > /tmp/led-los
+		fi
+		sleep 2
+	done
+) &
+
+WLAN=1
+LOS=0
+PHONE=0
+i=0
+echo out > /sys/class/gpio/gpio$C/direction
+echo 0 > /sys/class/gpio/gpio$C/value
+set_los
+while :; do
+	if [ "$WLAN" = 1 ]; then
+		# power phase: B low / C high
+		echo in > /sys/class/gpio/gpio$A/direction
+		echo out > /sys/class/gpio/gpio$B/direction
+		echo 0 > /sys/class/gpio/gpio$B/value
+		echo 1 > /sys/class/gpio/gpio$C/value
+		usleep 4000
+		# wlan phase: A high / C low
+		echo in > /sys/class/gpio/gpio$B/direction
+		echo out > /sys/class/gpio/gpio$A/direction
+		echo 1 > /sys/class/gpio/gpio$A/value
+		echo 0 > /sys/class/gpio/gpio$C/value
+		usleep 4000
+	else
+		# wlan off: power steady at full duty
+		echo in > /sys/class/gpio/gpio$A/direction
+		echo out > /sys/class/gpio/gpio$B/direction
+		echo 0 > /sys/class/gpio/gpio$B/value
+		echo 1 > /sys/class/gpio/gpio$C/value
+		usleep 4000
+	fi
+	if [ "$PHONE" = 1 ]; then
+		echo in > /sys/class/gpio/gpio$A/direction
+		echo in > /sys/class/gpio/gpio$B/direction
+		echo out > /sys/class/gpio/gpio$E/direction
+		echo 1 > /sys/class/gpio/gpio$E/value
+		echo out > /sys/class/gpio/gpio$F/direction
+		echo 0 > /sys/class/gpio/gpio$F/value
+		usleep 4000
+		set_los
+	fi
+	i=$((i+1))
+	if [ $((i % 20)) -eq 0 ]; then
+		f=
+		[ -e /sys/class/net/ra0 ] && f=$(cat /sys/class/net/ra0/flags)
+		[ -z "$f" ] && [ -e /sys/class/net/rax0 ] && f=$(cat /sys/class/net/rax0/flags)
+		if [ -n "$f" ]; then
+			n=$(printf "%d" "$f" 2>/dev/null || echo 0)
+			[ $((n & 1)) -eq 1 ] && WLAN=1 || WLAN=0
+		else
+			WLAN=0
+		fi
+		if los_enabled; then
+			[ "$(cat /tmp/led-los 2>/dev/null)" = "LOS=1" ] && newlos=1 || newlos=0
+		else
+			newlos=0
+		fi
+		if [ "$newlos" != "$LOS" ]; then
+			LOS=$newlos
+			set_los
+		fi
+	fi
+done

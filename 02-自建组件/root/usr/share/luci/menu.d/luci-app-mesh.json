@@ -1,0 +1,14 @@
+{
+	"admin/network/mesh": {
+		"title": "Mesh 组网",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "mesh/mesh"
+		},
+		"depends": {
+			"acl": [ "luci-app-mesh" ],
+			"uci": { "mesh": true }
+		}
+	}
+}

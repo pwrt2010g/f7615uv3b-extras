@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+START=95
+
+start() {
+	/usr/sbin/led-panel-scan &
+	echo $! > /var/run/led-panel.pid
+}
+
+stop() {
+	[ -f /var/run/led-panel.pid ] && kill $(cat /var/run/led-panel.pid) 2>/dev/null
+	rm -f /var/run/led-panel.pid
+}

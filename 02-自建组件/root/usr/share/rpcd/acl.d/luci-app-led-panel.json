@@ -1,0 +1,11 @@
+{
+	"luci-app-led-panel": {
+		"description": "Front panel LED settings (optical signal detection switch)",
+		"read": {
+			"uci": [ "led-panel" ]
+		},
+		"write": {
+			"uci": [ "led-panel" ]
+		}
+	}
+}

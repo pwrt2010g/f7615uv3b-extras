@@ -1,0 +1,364 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# mesh-ctl - ZTE F7615UV3b vendor-WDS mesh helper.
+#
+# Uses the MediaTek mt_wifi WDS repeater mode (WdsEnable=3) on the selected
+# backhaul band.  Every node lists its peers' backhaul MAC addresses; the
+# generated .dat profile creates wds0..wds7 (2.4 GHz) / wdsx0..wdsx7 (5 GHz)
+# which zte-mtwifi-dat bridges into br-lan.
+#
+# Commands: get | set <k> <v> | add <mac> [note] | remove <mac> |
+#           peers | sync | apply | status
+
+. /lib/functions.sh
+
+DAT_BIN="/usr/sbin/zte-mtwifi-dat"
+CFG="mesh"
+
+valid_mac() {
+	case "$1" in
+	[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f])
+		return 0
+		;;
+	esac
+	return 1
+}
+
+upper() { echo "$1" | tr 'a-f' 'A-F'; }
+
+get_opt() { uci -q get "${CFG}.main.$1"; }
+
+cmd_get() {
+	local k
+	for k in enabled role backhaul port sync ieee80211k ieee80211r ieee80211v; do
+		echo "${k}=$(get_opt "$k")"
+	done
+	echo "key_set=$([ -n "$(get_opt key)" ] && echo 1 || echo 0)"
+}
+
+cmd_set() {
+	local k="$1" v="$2"
+	case "$k" in
+	enabled|sync|ieee80211k|ieee80211r|ieee80211v)
+		case "$v" in 0|1) ;; *) echo "error=value"; return 2 ;; esac ;;
+	role)
+		case "$v" in main|sub) ;; *) echo "error=value"; return 2 ;; esac ;;
+	backhaul)
+		case "$v" in wired|2g|5g) ;; *) echo "error=value"; return 2 ;; esac ;;
+	port)
+		case "$v" in lan1|lan2|lan3|lan4) ;; *) echo "error=value"; return 2 ;; esac ;;
+	key)
+		[ ${#v} -le 63 ] || { echo "error=value"; return 2; } ;;
+	*)
+		echo "error=key"
+		return 2
+		;;
+	esac
+	uci -q set "${CFG}.main.${k}=${v}" || { echo "error=uci"; return 2; }
+	uci -q commit "$CFG"
+	echo "ok"
+}
+
+cmd_add() {
+	local mac note sid dup=""
+	mac="$(upper "$1")"
+	note="$2"
+	valid_mac "$mac" || { echo "error=invalid_mac"; return 2; }
+
+	config_load "$CFG"
+	_chk_dup() {
+		local m
+		config_get m "$1" mac ""
+		[ -n "$m" ] && [ "$(upper "$m")" = "$mac" ] && dup="1"
+	}
+	config_foreach _chk_dup peer
+	[ -n "$dup" ] && { echo "error=duplicate"; return 3; }
+
+	sid="$(uci -q add "${CFG}" peer)" || { echo "error=uci"; return 2; }
+	uci -q set "${CFG}.${sid}.mac=${mac}"
+	[ -n "$note" ] && uci -q set "${CFG}.${sid}.note=${note}"
+	uci -q commit "$CFG"
+	echo "ok"
+}
+
+cmd_remove() {
+	local mac sid=""
+	mac="$(upper "$1")"
+	valid_mac "$mac" || { echo "error=invalid_mac"; return 2; }
+
+	config_load "$CFG"
+	_find_peer() {
+		local m
+		config_get m "$1" mac ""
+		[ -n "$m" ] && [ "$(upper "$m")" = "$mac" ] && sid="$1"
+	}
+	config_foreach _find_peer peer
+	[ -n "$sid" ] || { echo "error=not_found"; return 3; }
+
+	uci -q delete "${CFG}.${sid}"
+	uci -q commit "$CFG"
+	echo "ok"
+}
+
+cmd_peers() {
+	config_load "$CFG"
+	_peer_row() {
+		local m n
+		config_get m "$1" mac ""
+		[ -n "$m" ] || return
+		config_get n "$1" note ""
+		echo "${m}|${n}"
+	}
+	config_foreach _peer_row peer
+}
+
+# Find the wifi-device section of a band (2g/5g), echo its name.
+find_band_dev() {
+	local band="$1" dev=""
+	config_load wireless
+	_fbd() {
+		local t b
+		config_get t "$1" type
+		[ "$t" = "mtwifi" ] || return
+		config_get b "$1" band ""
+		if [ -z "$b" ]; then
+			case "$1" in
+			*1|*5g*) b="5g" ;;
+			*)       b="2g" ;;
+			esac
+		fi
+		[ "$b" = "$band" ] && [ -z "$dev" ] && dev="$1"
+	}
+	config_foreach _fbd wifi-device
+	echo "$dev"
+}
+
+# Pull SSID/PSK of the main node's backhaul-band AP and apply it locally.
+sync_pull() {
+	local key mainip resp ssid psk band dev sid=""
+	key="$(get_opt key)"
+	[ -n "$key" ] || { echo "error=nokey"; return 2; }
+
+	mainip="$(uci -q get network.lan.gateway 2>/dev/null)"
+	[ -n "$mainip" ] || mainip="192.168.2.1"
+
+	resp="$(wget -q -T 4 -O - --post-data="key=${key}" \
+		"http://${mainip}/cgi-bin/mesh-info" 2>/dev/null)" || \
+	resp="$(wget -q -T 4 -O - "http://${mainip}/cgi-bin/mesh-info?key=${key}" 2>/dev/null)"
+
+	ssid="$(echo "$resp" | sed -n 's/^ssid=//p' | head -n1)"
+	psk="$(echo "$resp"  | sed -n 's/^psk=//p'  | head -n1)"
+	band="$(echo "$resp" | sed -n 's/^band=//p' | head -n1)"
+	case "$band" in
+	2g|5g) ;;
+	*) band="$(get_opt backhaul)" ;;
+	esac
+	[ -n "$ssid" ] || { echo "error=unreachable"; return 4; }
+
+	dev="$(find_band_dev "$band")"
+	[ -n "$dev" ] || { echo "error=nodev"; return 4; }
+
+	config_load wireless
+	_find_ap() {
+		local d m dis
+		[ -n "$sid" ] && return
+		config_get d "$1" device ""
+		[ "$d" = "$dev" ] || return
+		config_get m "$1" mode "ap"
+		[ "$m" = "ap" ] || return
+		config_get_bool dis "$1" disabled 0
+		[ "$dis" = "1" ] && return
+		sid="$1"
+	}
+	config_foreach _find_ap wifi-iface
+	[ -n "$sid" ] || { echo "error=noap"; return 4; }
+
+	uci -q set "wireless.${sid}.ssid=${ssid}"
+	if [ -n "$psk" ]; then
+		uci -q set "wireless.${sid}.encryption=psk2"
+		uci -q set "wireless.${sid}.key=${psk}"
+	else
+		uci -q set "wireless.${sid}.encryption=none"
+		uci -q delete "wireless.${sid}.key"
+	fi
+	uci -q commit wireless
+	echo "ok"
+	echo "ssid=${ssid}"
+	echo "band=${band}"
+}
+
+cmd_sync() {
+	config_load "$CFG"
+	sync_pull
+}
+
+# Write 802.11k/r/v flags to every AP wifi-iface.
+apply_krv() {
+	local k="$1" r="$2" v="$3"
+	config_load wireless
+	_set_krv() {
+		local m
+		config_get m "$1" mode "ap"
+		[ "$m" = "ap" ] || return
+		uci -q set "wireless.$1.ieee80211k=${k}"
+		uci -q set "wireless.$1.ieee80211r=${r}"
+		uci -q set "wireless.$1.ieee80211v=${v}"
+	}
+	config_foreach _set_krv wifi-iface
+}
+
+# WDS peers must share the same channel: replace auto with a fixed default.
+fix_band_channel() {
+	local band="$1" dev ch
+	dev="$(find_band_dev "$band")"
+	[ -n "$dev" ] || return 0
+	ch="$(uci -q get "wireless.${dev}.channel")"
+	case "$ch" in
+	''|auto|0|*[!0-9]*)
+		[ "$band" = "2g" ] && ch=6 || ch=36
+		uci -q set "wireless.${dev}.channel=${ch}"
+		;;
+	esac
+}
+
+cmd_apply() {
+	local enabled role backhaul port key sync k r v
+	config_load "$CFG"
+	config_get_bool enabled main enabled 0
+	config_get role     main role main
+	config_get backhaul main backhaul wired
+	config_get port     main port lan1
+	config_get key      main key ""
+	config_get_bool sync main sync 1
+	config_get_bool k   main ieee80211k 1
+	config_get_bool r   main ieee80211r 1
+	config_get_bool v   main ieee80211v 1
+
+	case "$role" in main|sub) ;; *) role="main" ;; esac
+	case "$backhaul" in wired|2g|5g) ;; *) backhaul="wired" ;; esac
+	case "$port" in lan1|lan2|lan3|lan4) ;; *) port="lan1" ;; esac
+
+	if [ "$enabled" = "1" ] && [ "$backhaul" != "wired" ]; then
+		if [ ${#key} -lt 8 ] || [ ${#key} -gt 63 ]; then
+			echo "error=key_length"
+			return 2
+		fi
+	fi
+
+	uci -q set "${CFG}.main.enabled=${enabled}"
+	uci -q set "${CFG}.main.role=${role}"
+	uci -q set "${CFG}.main.backhaul=${backhaul}"
+	uci -q set "${CFG}.main.port=${port}"
+	uci -q set "${CFG}.main.sync=${sync}"
+
+	apply_krv "$k" "$r" "$v"
+
+	if [ "$enabled" = "1" ] && [ "$backhaul" != "wired" ]; then
+		fix_band_channel "$backhaul"
+	fi
+
+	# Best-effort SSID/PSK sync from the main node (sub role only).
+	if [ "$enabled" = "1" ] && [ "$role" = "sub" ] && [ "$sync" = "1" ]; then
+		sync_pull >/dev/null 2>&1
+	fi
+
+	uci -q commit "$CFG"
+	uci -q commit wireless
+
+	if [ -x "$DAT_BIN" ]; then
+		"$DAT_BIN" reload
+	else
+		wifi reload 2>/dev/null || true
+	fi
+	echo "ok"
+}
+
+cmd_status() {
+	local enabled role backhaul port wdsp="" idx=0 peer_cnt=0
+	config_load "$CFG"
+	config_get_bool enabled main enabled 0
+	config_get role     main role main
+	config_get backhaul main backhaul wired
+	config_get port     main port lan1
+
+	echo "enabled=${enabled}"
+	echo "role=${role}"
+	echo "backhaul=${backhaul}"
+	echo "key_set=$([ -n "$(get_opt key)" ] && echo 1 || echo 0)"
+
+	case "$backhaul" in
+	2g) wdsp="wds" ;;
+	5g) wdsp="wdsx" ;;
+	esac
+
+	_peer_state() {
+		local m n ifn state rx=0 now=0 prev_rx="" last_seen=""
+		local rx_file="" seen_file=""
+		config_get m "$1" mac ""
+		[ -n "$m" ] || return
+		config_get n "$1" note ""
+		state="disabled"
+		if [ "$enabled" = "1" ] && [ -n "$wdsp" ]; then
+			ifn="${wdsp}${idx}"
+			if [ -d "/sys/class/net/${ifn}" ]; then
+				rx="$(cat "/sys/class/net/${ifn}/statistics/rx_bytes" 2>/dev/null)"
+				case "$rx" in ''|*[!0-9]*) rx=0 ;; esac
+				if [ "$(cat "/sys/class/net/${ifn}/carrier" 2>/dev/null)" = "1" ]; then
+					# A WDS slot exists as soon as it is configured, so carrier
+					# alone cannot prove the peer is alive.  Track actual RX
+					# progress and treat the link as up only while the peer
+					# keeps sending traffic (60 s window).
+					now="$(date +%s)"
+					mkdir -p /tmp/mesh-status
+					rx_file="/tmp/mesh-status/${ifn}.rx"
+					seen_file="/tmp/mesh-status/${ifn}.seen"
+					prev_rx="$(cat "$rx_file" 2>/dev/null)"
+					last_seen="$(cat "$seen_file" 2>/dev/null)"
+					case "$prev_rx" in ''|*[!0-9]*) prev_rx="" ;; esac
+					case "$last_seen" in ''|*[!0-9]*) last_seen="" ;; esac
+					if [ -n "$prev_rx" ] && [ "$rx" -gt "$prev_rx" ]; then
+						last_seen="$now"
+					fi
+					echo "$rx" > "$rx_file"
+					[ -n "$last_seen" ] && echo "$last_seen" > "$seen_file"
+					if [ -n "$last_seen" ] && [ $((now - last_seen)) -le 60 ]; then
+						state="up"
+					else
+						state="down"
+					fi
+				else
+					state="down"
+				fi
+			else
+				state="absent"
+			fi
+		fi
+		peer_cnt=$((peer_cnt + 1))
+		idx=$((idx + 1))
+		echo "peer=${m}|${n}|${state}|${rx}"
+	}
+	config_foreach _peer_state peer
+
+	echo "peer_count=${peer_cnt}"
+	if [ "$backhaul" = "wired" ] && [ -d "/sys/class/net/${port}" ]; then
+		echo "port_link=$(cat "/sys/class/net/${port}/carrier" 2>/dev/null || echo 0)"
+	fi
+}
+
+case "$1" in
+get)    cmd_get ;;
+set)    cmd_set "$2" "$3" ;;
+add)    cmd_add "$2" "$3" ;;
+remove) cmd_remove "$2" ;;
+peers)  cmd_peers ;;
+sync)   cmd_sync ;;
+apply)  cmd_apply ;;
+status) cmd_status ;;
+*)
+	cat >&2 <<EOF
+Usage: $0 {get|set <k> <v>|add <mac> [note]|remove <mac>|peers|sync|apply|status}
+EOF
+	exit 1
+	;;
+esac

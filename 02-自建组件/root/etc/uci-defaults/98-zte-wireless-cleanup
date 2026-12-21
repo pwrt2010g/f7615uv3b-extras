@@ -1,0 +1,7 @@
+#!/bin/sh
+# Remove the stock duplicate "ImmortalWrt" VAPs; the per-band SSIDs are the
+# intended ones.  Runs on first boot and after a factory reset.
+uci -q delete wireless.wifinet2
+uci -q delete wireless.wifinet3
+uci commit wireless
+exit 0

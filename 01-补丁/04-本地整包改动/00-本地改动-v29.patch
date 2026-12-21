@@ -1,0 +1,1880 @@
+diff --git a/package/zte/luci-app-zte-mtwifi/htdocs/luci-static/resources/view/network/mtwifi.js b/package/zte/luci-app-zte-mtwifi/htdocs/luci-static/resources/view/network/mtwifi.js
+index 9bccd42..2f81cf7 100644
+--- a/package/zte/luci-app-zte-mtwifi/htdocs/luci-static/resources/view/network/mtwifi.js
++++ b/package/zte/luci-app-zte-mtwifi/htdocs/luci-static/resources/view/network/mtwifi.js
+@@ -559,6 +559,12 @@ return view.extend({
+ 		o.default = '0';
+ 		o.modalonly = true;
+ 
++		o = s2.taboption('advanced', form.Flag, 'ieee80211v', _('802.11v Wireless Network Management'),
++			_('Allow the AP to steer clients to a better node (BSS Transition Management).'));
++		o.default = '1';
++		o.rmempty = false;
++		o.modalonly = true;
++
+ 		o = s2.taboption('advanced', form.Flag, 'multicast_to_unicast', _('Multicast to Unicast'),
+ 			_('Convert multicast frames to unicast on this bridge port (syncs with ZTE NPU D-17c).'));
+ 		o.default = '0';
+diff --git a/package/zte/zte-mt7916-mtwifi/Makefile b/package/zte/zte-mt7916-mtwifi/Makefile
+index 4f9e285..9f5b652 100644
+--- a/package/zte/zte-mt7916-mtwifi/Makefile
++++ b/package/zte/zte-mt7916-mtwifi/Makefile
+@@ -103,6 +103,7 @@ MT7916_MAKE_FLAGS := \
+ 	CONFIG_DOT11_SAE_SUPPORT=y \
+ 	CONFIG_DOT11K_RRM_SUPPORT=y \
+ 	CONFIG_DOT11R_FT_SUPPORT=y \
++	CONFIG_WNM_SUPPORT=y \
+ 	CONFIG_OFFCHANNEL_SCAN_FEATURE=y \
+ 	CONFIG_TXBF_SUPPORT=y \
+ 	CONFIG_IGMP_SNOOP_SUPPORT=y \
+@@ -122,7 +123,7 @@ MT7916_MAKE_FLAGS := \
+ 	CONFIG_MUMIMO_SUPPORT=y \
+ 	CONFIG_MU_RA_SUPPORT=y \
+ 	CONFIG_WIFI_EAP_FEATURE=n \
+-	CONFIG_MGMT_TXPWR_CTRL=n \
++	CONFIG_MGMT_TXPWR_CTRL=y \
+ 	CONFIG_SNIFFER_RADIOTAP_SUPPORT=y \
+ 	CONFIG_MCAST_RATE_SPECIFIC=y \
+ 	CONFIG_VOW_SUPPORT=y \
+diff --git a/package/zte/zte-mt7916-mtwifi/patches/099-zte-linux-7.3-mt7916-compat.patch b/package/zte/zte-mt7916-mtwifi/patches/099-zte-linux-7.3-mt7916-compat.patch
+index c1d2c69..26e39e3 100644
+--- a/package/zte/zte-mt7916-mtwifi/patches/099-zte-linux-7.3-mt7916-compat.patch
++++ b/package/zte/zte-mt7916-mtwifi/patches/099-zte-linux-7.3-mt7916-compat.patch
+@@ -115,7 +115,7 @@
+ +#ifdef MGMT_TXPWR_CTRL
+  		Tx_Pwr = (ad->ApCfg.MgmtTxPwr[BandIdx] + ad->ApCfg.EpaFeGain[BandIdx] + (wdev->TxPwrDelta)) / 2;
+ +#else
+-+		Tx_Pwr = 20;
+++		Tx_Pwr = 36;
+ +#endif
+  
+  		return Tx_Pwr;
+diff --git a/package/zte/zte-mt7916-mtwifi/patches/100-mgmt-txpwr-decl.patch b/package/zte/zte-mt7916-mtwifi/patches/100-mgmt-txpwr-decl.patch
+new file mode 100644
+index 0000000..4735986
+--- /dev/null
++++ b/package/zte/zte-mt7916-mtwifi/patches/100-mgmt-txpwr-decl.patch
+@@ -0,0 +1,23 @@
++--- a/mt_wifi/embedded/ap/ap_cfg.c
+++++ b/mt_wifi/embedded/ap/ap_cfg.c
++@@ -28,5 +28,9 @@
++ #include "rt_config.h"
++ 
+++#ifdef MGMT_TXPWR_CTRL
+++INT wtbl_update_pwr_offset(struct _RTMP_ADAPTER *pAd, struct wifi_dev *wdev);
+++#endif
+++
++ #ifdef RLM_CAL_CACHE_SUPPORT
++ #include "phy/rlm_cal_cache.h"
++ #endif /* RLM_CAL_CACHE_SUPPORT */
++--- a/mt_wifi/embedded/common/cmm_cfg.c
+++++ b/mt_wifi/embedded/common/cmm_cfg.c
++@@ -25,4 +25,8 @@
++ #include "rt_config.h"
++ 
+++#ifdef MGMT_TXPWR_CTRL
+++INT wtbl_update_pwr_offset(struct _RTMP_ADAPTER *pAd, struct wifi_dev *wdev);
+++#endif
+++
++ #if (defined(TR181_SUPPORT) || defined(DATA_TXPWR_CTRL))
++ #include "hdev/hdev_basic.h"
+diff --git a/package/zte/zte-mt7916-mtwifi/patches/102-zte-wnm-enable-dbdc.patch b/package/zte/zte-mt7916-mtwifi/patches/102-zte-wnm-enable-dbdc.patch
+new file mode 100644
+index 0000000..b285c00
+--- /dev/null
++++ b/package/zte/zte-mt7916-mtwifi/patches/102-zte-wnm-enable-dbdc.patch
+@@ -0,0 +1,47 @@
++From: ZWRT <builder@localhost>
++Subject: [PATCH] mt_wifi: merge WNMEnable for DBDC profiles
++
++WNMEnable is parsed once from the merged DBDC profile buffer. Without a
++merge rule only the first band's value survives, so 802.11v BTM remains
++disabled on the second band. Merge the key like RRMEnable/FtSupport.
++
++---
++--- a/mt_wifi/embedded/common/multi_profile.c
+++++ b/mt_wifi/embedded/common/multi_profile.c
++@@ -3770,6 +3770,20 @@
++ 	return NDIS_STATUS_SUCCESS;
++ }
++ #endif
+++#ifdef CONFIG_AP_SUPPORT
+++#ifdef CONFIG_DOT11V_WNM
+++static INT multi_profile_merge_wnm(
+++	struct mpf_data *data,
+++	CHAR *buf1,
+++	CHAR *buf2,
+++	CHAR *final)
+++{
+++	/*merge WNMEnable */
+++	multi_profile_merge_separate("WNMEnable", buf1, buf2, final);
+++	return NDIS_STATUS_SUCCESS;
+++}
+++#endif
+++#endif
++ 
++ #ifdef DSCP_PRI_SUPPORT
++ INT multi_profile_merge_dscp_pri(
++@@ -4143,8 +4157,15 @@
++ 
++ #ifdef DOT11K_RRM_SUPPORT
++ 	if (multi_profile_merge_rrm(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)
+++		return retval;
+++#endif
+++
+++#ifdef CONFIG_AP_SUPPORT
+++#ifdef CONFIG_DOT11V_WNM
+++	if (multi_profile_merge_wnm(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)
++ 		return retval;
++ #endif
+++#endif
++ 
++ #ifdef DSCP_PRI_SUPPORT
++ 	if (multi_profile_merge_dscp_pri(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)
+diff --git a/package/zte/zte-mtwifi-support/Makefile b/package/zte/zte-mtwifi-support/Makefile
+index f116cdd..2060745 100644
+--- a/package/zte/zte-mtwifi-support/Makefile
++++ b/package/zte/zte-mtwifi-support/Makefile
+@@ -51,6 +51,7 @@ define Package/zte-mtwifi-support/install
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/zte-wlan-caldata $(1)/usr/sbin/zte-wlan-caldata
+ 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/zte-mtwifi-info $(1)/usr/sbin/zte-mtwifi-info
+ 	$(INSTALL_BIN) ./files/zte-mtwifi-dat $(1)/usr/sbin/zte-mtwifi-dat
++	$(INSTALL_BIN) ./files/zte-mtwifi-txpower-boost $(1)/usr/sbin/zte-mtwifi-txpower-boost
+ 	$(INSTALL_DIR) $(1)/lib/preinit
+ 	$(INSTALL_DATA) ./files/81_zte_mtwifi_caldata $(1)/lib/preinit/81_zte_mtwifi_caldata
+ 	$(INSTALL_DIR) $(1)/lib/netifd/wireless
+diff --git a/package/zte/zte-mtwifi-support/files/11-zte-mtwifi-caldata b/package/zte/zte-mtwifi-support/files/11-zte-mtwifi-caldata
+index 7620487..66dc732 100644
+--- a/package/zte/zte-mtwifi-support/files/11-zte-mtwifi-caldata
++++ b/package/zte/zte-mtwifi-support/files/11-zte-mtwifi-caldata
+@@ -9,6 +9,7 @@ MT7916_EEPROM.bin|e2p/MT7916_EEPROM.bin)
+ 	if [ ! -s "$target" ] && [ -x /usr/sbin/zte-wlan-caldata ]; then
+ 		mkdir -p /tmp/zte-mtwifi "$(dirname "$target")"
+ 		if /usr/sbin/zte-wlan-caldata -o /tmp/zte-mtwifi/MT7916_EEPROM.bin >/dev/null 2>&1; then
++			[ -x /usr/sbin/zte-mtwifi-txpower-boost ] && /usr/sbin/zte-mtwifi-txpower-boost /tmp/zte-mtwifi/MT7916_EEPROM.bin
+ 			ln -sf /tmp/zte-mtwifi/MT7916_EEPROM.bin "$target"
+ 		fi
+ 	fi
+@@ -18,6 +19,7 @@ mt7916_eeprom.bin|mediatek/mt7916_eeprom.bin)
+ 	if [ ! -s "$target" ] && [ -x /usr/sbin/zte-wlan-caldata ]; then
+ 		mkdir -p /tmp/zte-mtwifi "$(dirname "$target")"
+ 		if /usr/sbin/zte-wlan-caldata -e /tmp/zte-mtwifi/mt7916_eeprom.bin >/dev/null 2>&1; then
++			[ -x /usr/sbin/zte-mtwifi-txpower-boost ] && /usr/sbin/zte-mtwifi-txpower-boost /tmp/zte-mtwifi/mt7916_eeprom.bin
+ 			ln -sf /tmp/zte-mtwifi/mt7916_eeprom.bin "$target"
+ 		fi
+ 	fi
+diff --git a/package/zte/zte-mtwifi-support/files/81_zte_mtwifi_caldata b/package/zte/zte-mtwifi-support/files/81_zte_mtwifi_caldata
+index c4d8c30..38343b6 100644
+--- a/package/zte/zte-mtwifi-support/files/81_zte_mtwifi_caldata
++++ b/package/zte/zte-mtwifi-support/files/81_zte_mtwifi_caldata
+@@ -116,6 +116,10 @@ zte_mtwifi_stage_caldata() {
+ 		/usr/sbin/zte-wlan-caldata -o "$stage" -e "$stage_mt76" >/dev/null 2>&1 || return 0
+ 	fi
+ 
++	# experimental: raise 2.4G/5G EEPROM target power to 30 dBm
++	[ -x /usr/sbin/zte-mtwifi-txpower-boost ] && /usr/sbin/zte-mtwifi-txpower-boost "$stage"
++	[ -x /usr/sbin/zte-mtwifi-txpower-boost ] && /usr/sbin/zte-mtwifi-txpower-boost "$stage_mt76"
++
+ 	# Stage full EEPROM/precal blob for mtkfeeds mtwifi (mt_wifi)
+ 	ln -sf "$stage" /lib/firmware/MT7916_EEPROM.bin
+ 	ln -sf "$stage" /lib/firmware/e2p/MT7916_EEPROM.bin
+diff --git a/package/zte/zte-mtwifi-support/files/mtwifi.netifd b/package/zte/zte-mtwifi-support/files/mtwifi.netifd
+index 2508132..0e25f26 100644
+--- a/package/zte/zte-mtwifi-support/files/mtwifi.netifd
++++ b/package/zte/zte-mtwifi-support/files/mtwifi.netifd
+@@ -15,7 +15,7 @@ drv_mtwifi_init_device_config() {
+ 
+ drv_mtwifi_init_iface_config() {
+ 	config_add_string ifname
+-	config_add_boolean disabled hidden isolate wmm ieee80211r ieee80211k multicast_to_unicast
++	config_add_boolean disabled hidden isolate wmm ieee80211r ieee80211k ieee80211v multicast_to_unicast
+ 	config_add_int ieee80211w maxassoc
+ }
+ 
+diff --git a/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat b/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
+old mode 100644
+new mode 100755
+index ac05963..b662b8e
+--- a/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
++++ b/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
+@@ -185,11 +185,102 @@ append_semi() {
+ 	fi
+ }
+ 
++# Units flashed from the same factory calibration share the EEPROM Wi-Fi
++# MACs.  Derive per-device BSSIDs from the unique wired MAC so that two
++# nodes can run a WDS/mesh link without BSSID collisions.
++wifibase_mac() {
++	local m="" first
++	for m in "$(cat /sys/class/net/lan1/address 2>/dev/null)" \
++		 "$(cat /sys/class/net/br-lan/address 2>/dev/null)" \
++		 "$(cat /sys/class/net/eth0/address 2>/dev/null)"; do
++		case "$m" in
++		''|00:00:00:00:00:00) continue ;;
++		esac
++		first="${m%%:*}"
++		first=$(printf '%02x' $((0x$first | 0x02)))
++		echo "${first}:${m#*:}"
++		return 0
++	done
++	return 0
++}
++
++mac_add() {
++	local m="$1" add="$2" pfx last
++	pfx="${m%:*}"
++	last=$((0x${m##*:} + add))
++	[ "$last" -gt 255 ] && last=$((last - 256))
++	printf '%s:%02x' "$pfx" "$last"
++}
++
+ # Generate one band's .dat profile (args: band target_dat)
+ gen_band_dat() {
+ 	local target_band="$1" out_dat="$2"
+ 	local dev_sec=""
+ 	local band htmode channel country txpower txbf mu_mimo twt dfs noscan
++	local wmac="" base_mac=""
++
++	# Mesh WDS backhaul (vendor mt_wifi repeater mode).  Peers are listed as
++	# explicit MAC addresses; both ends must list each other.  WdsList /
++	# WdsPhyMode / WdsEncrypType / WdsXKey are emitted for every band so the
++	# DBDC profile merge (multi_profile_merge_separate) keeps the keys, even
++	# when the other band carries no WDS entry.
++	local mesh_en=0 mesh_band="wired" mesh_key=""
++	local wds_enable=0 wds_num=0 wds_list="" wds_phy="HE" wds_enc="AES"
++	local wds_key_lines="" i=0
++
++	[ -f /etc/config/mesh ] && {
++		config_load mesh
++		config_get_bool mesh_en main enabled 0
++		config_get mesh_band main backhaul wired
++		config_get mesh_key main key ""
++	}
++	[ "$mesh_en" = "1" ] || mesh_en=0
++
++	if [ "$mesh_en" = "1" ] && [ "$mesh_band" = "$target_band" ] && [ -n "$mesh_key" ]; then
++		_collect_wds_peer() {
++			local m
++			config_get m "$1" mac ""
++			[ -n "$m" ] || return
++			if [ "$wds_num" -eq 0 ]; then
++				wds_list="$m"
++			else
++				wds_list="${wds_list};${m}"
++			fi
++			wds_num=$((wds_num + 1))
++		}
++		config_foreach _collect_wds_peer peer
++	fi
++
++	if [ "$wds_num" -gt 0 ]; then
++		wds_enable=3
++		i=1
++		while [ "$i" -lt "$wds_num" ]; do
++			wds_phy="${wds_phy};HE"
++			wds_enc="${wds_enc};AES"
++			i=$((i + 1))
++		done
++	fi
++
++	if [ "$mesh_en" = "1" ] && [ -n "$mesh_key" ]; then
++		case "$mesh_band" in
++		2g|5g)
++			i=0
++			while [ "$i" -lt 8 ]; do
++				wds_key_lines="${wds_key_lines}Wds${i}Key=${mesh_key}
++"
++				i=$((i + 1))
++			done
++			;;
++		esac
++	fi
++
++	base_mac="$(wifibase_mac)"
++	if [ -n "$base_mac" ]; then
++		case "$target_band" in
++		2g) wmac="$(mac_add "$base_mac" 64)" ;;
++		5g) wmac="$(mac_add "$base_mac" 65)" ;;
++		esac
++	fi
+ 
+ 	config_load wireless
+ 
+@@ -277,13 +368,13 @@ gen_band_dat() {
+ 	local bss_cnt=0
+ 	local list_wmode="" list_auth="" list_enc="" list_hide="" list_nofwd=""
+ 	local list_wmm="" list_mfpc="" list_mfpr="" list_sha256=""
+-	local list_ft="" list_rrm="" list_maxsta="" list_rekey=""
++	local list_ft="" list_rrm="" list_v="" list_maxsta="" list_rekey=""
+ 	local tmp_ssids="${STATE_DIR}/ssids_${target_band}.tmp"
+ 	mkdir -p "$STATE_DIR" "$MTWIFI_DIR"
+ 	: > "$tmp_ssids"
+ 
+ 	collect_vif() {
+-		local sec="$1" d m dis ssid enc key hidden isolate wmm pmf ft rrm maxassoc
++		local sec="$1" d m dis ssid enc key hidden isolate wmm pmf ft rrm v maxassoc
+ 		[ -n "$dev_sec" ] || return
+ 		[ "$bss_cnt" -ge 4 ] && return
+ 		config_get d "$sec" device
+@@ -303,6 +394,7 @@ gen_band_dat() {
+ 		config_get pmf "$sec" ieee80211w "0"
+ 		config_get_bool ft  "$sec" ieee80211r 0
+ 		config_get_bool rrm "$sec" ieee80211k 0
++		config_get_bool v   "$sec" ieee80211v 1
+ 		config_get maxassoc "$sec" maxassoc "0"
+ 		case "$maxassoc" in
+ 		""|*[!0-9]*) maxassoc="0" ;;
+@@ -330,6 +422,7 @@ gen_band_dat() {
+ 		list_sha256="$(append_semi "$list_sha256" "$MAP_SHA256")"
+ 		list_ft="$(append_semi "$list_ft" "$ft")"
+ 		list_rrm="$(append_semi "$list_rrm" "$rrm")"
++		list_v="$(append_semi "$list_v" "$v")"
+ 		list_maxsta="$(append_semi "$list_maxsta" "$maxassoc")"
+ 		list_rekey="$(append_semi "$list_rekey" "TIME")"
+ 	}
+@@ -351,6 +444,7 @@ gen_band_dat() {
+ 		list_sha256="0"
+ 		list_ft="0"
+ 		list_rrm="0"
++		list_v="1"
+ 		list_maxsta="0"
+ 		list_rekey="TIME"
+ 	fi
+@@ -364,6 +458,7 @@ gen_band_dat() {
+ 		echo "Default"
+ 		echo "DBDC_MODE=1"
+ 		echo "E2pAccessMode=2"
++		[ -n "$wmac" ] && echo "MacAddress=${wmac}"
+ 		echo "CountryCode=${country}"
+ 		echo "CountryRegion=${reg2g}"
+ 		echo "CountryRegionABand=${reg5g}"
+@@ -389,10 +484,15 @@ gen_band_dat() {
+ 		echo "HideSSID=${list_hide}"
+ 		echo "NoForwarding=${list_nofwd}"
+ 		echo "WmmCapable=${list_wmm}"
+-		echo "WdsEnable=0"
+-		echo "WdsNum=0"
++		echo "WdsEnable=${wds_enable}"
++		echo "WdsNum=${wds_num}"
++		echo "WdsList=${wds_list}"
++		echo "WdsPhyMode=${wds_phy}"
++		echo "WdsEncrypType=${wds_enc}"
++		[ -n "$wds_key_lines" ] && printf '%s' "$wds_key_lines"
+ 		echo "FtSupport=${list_ft}"
+ 		echo "RRMEnable=${list_rrm}"
++		echo "WNMEnable=${list_v}"
+ 		echo "MbssMaxStaNum=${list_maxsta}"
+ 		echo "ETxBfEnCond=${txbf}"
+ 		echo "ITxBfEn=${txbf}"
+@@ -447,7 +547,8 @@ resolve_bridge_dev() {
+ 
+ down_all_mtwifi() {
+ 	local d ifn
+-	for d in /sys/class/net/ra[0-9]* /sys/class/net/rax[0-9]*; do
++	for d in /sys/class/net/ra[0-9]* /sys/class/net/rax[0-9]* \
++		 /sys/class/net/wds[0-9]* /sys/class/net/wdsx[0-9]*; do
+ 		[ -e "$d" ] || continue
+ 		ifn="${d##*/}"
+ 		ip link set dev "$ifn" down 2>/dev/null || ifconfig "$ifn" down 2>/dev/null || true
+@@ -456,7 +557,11 @@ down_all_mtwifi() {
+ 
+ down_band_mtwifi() {
+ 	local band="$1" pat d ifn
+-	[ "$band" = "5g" ] && pat="/sys/class/net/rax[0-9]*" || pat="/sys/class/net/ra[0-9]*"
++	if [ "$band" = "5g" ]; then
++		pat="/sys/class/net/rax[0-9]* /sys/class/net/wdsx[0-9]*"
++	else
++		pat="/sys/class/net/ra[0-9]* /sys/class/net/wds[0-9]*"
++	fi
+ 	for d in $pat; do
+ 		[ -e "$d" ] || continue
+ 		ifn="${d##*/}"
+@@ -565,6 +670,29 @@ apply_band_vifs() {
+ 		[ -d "/sys/class/net/${unused}" ] && ip link set dev "$unused" down 2>/dev/null || true
+ 		idx=$((idx + 1))
+ 	done
++
++	# Mesh WDS backhaul: attach wds/wdsx slots to the LAN bridge
++	local mesh_en=0 mesh_band="" wdsp="" wi=0 wifn="" wbr=""
++	[ -f /etc/config/mesh ] && {
++		config_load mesh
++		config_get_bool mesh_en main enabled 0
++		config_get mesh_band main backhaul wired
++	}
++	if [ "$mesh_en" = "1" ] && [ "$mesh_band" = "$target_band" ]; then
++		[ "$target_band" = "5g" ] && wdsp="wdsx" || wdsp="wds"
++		wbr="$(resolve_bridge_dev "lan" 2>/dev/null)" || wbr=""
++		while [ "$wi" -lt 8 ]; do
++			wifn="${wdsp}${wi}"
++			if [ -d "/sys/class/net/${wifn}" ]; then
++				ip link set dev "$wifn" up 2>/dev/null || ifconfig "$wifn" up 2>/dev/null || true
++				if [ -n "$wbr" ]; then
++					ip link set dev "$wifn" master "$wbr" 2>/dev/null || \
++						brctl addif "$wbr" "$wifn" 2>/dev/null || true
++				fi
++			fi
++			wi=$((wi + 1))
++		done
++	fi
+ }
+ 
+ cmd_apply() {
+diff --git a/package/zte/zte-mtwifi-support/files/zte-mtwifi-txpower-boost b/package/zte/zte-mtwifi-support/files/zte-mtwifi-txpower-boost
+new file mode 100755
+index 0000000..88fdfe5
+--- /dev/null
++++ b/package/zte/zte-mtwifi-support/files/zte-mtwifi-txpower-boost
+@@ -0,0 +1,18 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++# Experimental: raise MT7916 EEPROM 2.4G/5G target power to 30 dBm
++# (0x3c = 60 in 0.5 dBm units). The on-board PA will saturate well
++# below this; use with caution.
++# Usage: zte-mtwifi-txpower-boost <eeprom-bin>
++
++f="$1"
++[ -f "$f" ] || exit 0
++size=$(wc -c < "$f" 2>/dev/null || echo 0)
++[ "$size" -ge 4096 ] 2>/dev/null || exit 0
++
++# 2.4G chain0/chain1: 0x441-0x442
++printf "\074\074" | dd of="$f" bs=1 seek=1089 conv=notrunc 2>/dev/null
++# 5G chain0/chain1 x 5 channel groups: 0x445-0x44e
++printf "\074\074\074\074\074\074\074\074\074\074" | dd of="$f" bs=1 seek=1093 conv=notrunc 2>/dev/null
++
++exit 0
+diff --git a/package/zte/zte-pon-tools/files/99-zte-onu-network b/package/zte/zte-pon-tools/files/99-zte-onu-network
+index cfb0ca0..71b363e 100755
+--- a/package/zte/zte-pon-tools/files/99-zte-onu-network
++++ b/package/zte/zte-pon-tools/files/99-zte-onu-network
+@@ -14,7 +14,7 @@ esac
+ 
+ uci -q set network.lan.device=br-lan
+ uci -q set network.lan.proto=static
+-uci -q set network.lan.ipaddr=192.168.1.1
++uci -q set network.lan.ipaddr=192.168.2.1
+ uci -q set network.lan.netmask=255.255.255.0
+ 
+ if [ -e /proc/device-tree/chosen/zte,sg351-safe-network ] || \
+diff --git a/target/linux/zte/base-files/etc/config/led-panel b/target/linux/zte/base-files/etc/config/led-panel
+new file mode 100644
+index 0000000..9424840
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/config/led-panel
+@@ -0,0 +1,2 @@
++config panel 'main'
++	option los_detect '1'
+diff --git a/target/linux/zte/base-files/etc/config/mesh b/target/linux/zte/base-files/etc/config/mesh
+new file mode 100644
+index 0000000..1dcf932
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/config/mesh
+@@ -0,0 +1,10 @@
++config mesh 'main'
++	option enabled '0'
++	option role 'main'
++	option backhaul 'wired'
++	option port 'lan1'
++	option key ''
++	option sync '1'
++	option ieee80211k '1'
++	option ieee80211r '1'
++	option ieee80211v '1'
+diff --git a/target/linux/zte/base-files/etc/init.d/led-panel b/target/linux/zte/base-files/etc/init.d/led-panel
+new file mode 100755
+index 0000000..6caba96
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/init.d/led-panel
+@@ -0,0 +1,12 @@
++#!/bin/sh /etc/rc.common
++START=95
++
++start() {
++	/usr/sbin/led-panel-scan &
++	echo $! > /var/run/led-panel.pid
++}
++
++stop() {
++	[ -f /var/run/led-panel.pid ] && kill $(cat /var/run/led-panel.pid) 2>/dev/null
++	rm -f /var/run/led-panel.pid
++}
+diff --git a/target/linux/zte/base-files/etc/init.d/rpcd-luci-watch b/target/linux/zte/base-files/etc/init.d/rpcd-luci-watch
+new file mode 100755
+index 0000000..0933564
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/init.d/rpcd-luci-watch
+@@ -0,0 +1,21 @@
++#!/bin/sh /etc/rc.common
++# Ensure the rpcd "luci" ucode object is registered after boot.
++# On slow/loaded boots rpcd may fail to load it; restart rpcd once if missing.
++
++START=99
++
++boot() {
++	(
++		sleep 30
++		chmod 755 /usr/share/rpcd/ucode/* 2>/dev/null
++		ubus list luci >/dev/null 2>&1 || {
++			logger -t rpcd-luci-watch "luci object missing, restarting rpcd"
++			/etc/init.d/rpcd restart
++			sleep 5
++			ubus list luci >/dev/null 2>&1 || logger -t rpcd-luci-watch "luci object still missing"
++		}
++	) &
++}
++
++start() { :; }
++stop() { :; }
+diff --git a/target/linux/zte/base-files/etc/rc.d/S95led-panel b/target/linux/zte/base-files/etc/rc.d/S95led-panel
+new file mode 120000
+index 0000000..67bc886
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/rc.d/S95led-panel
+@@ -0,0 +1 @@
++../init.d/led-panel
+\ No newline at end of file
+diff --git a/target/linux/zte/base-files/etc/rc.d/S99rpcd-luci-watch b/target/linux/zte/base-files/etc/rc.d/S99rpcd-luci-watch
+new file mode 120000
+index 0000000..e60bdb7
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/rc.d/S99rpcd-luci-watch
+@@ -0,0 +1 @@
++../init.d/rpcd-luci-watch
+\ No newline at end of file
+diff --git a/target/linux/zte/base-files/etc/uci-defaults/97-zte-lan1-led b/target/linux/zte/base-files/etc/uci-defaults/97-zte-lan1-led
+new file mode 100755
+index 0000000..a77ca5a
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/uci-defaults/97-zte-lan1-led
+@@ -0,0 +1,22 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# F7615UV3b: front-panel 2.5G (LAN1) socket LED.
++# gpio4.2 -> p4-6, active low, driven by gpio-leds as "green:lan1".
++# Follow the lan1 carrier so the lamp behaves like the stock firmware.
++#
++# LAN2..LAN4 keep the OEM LED-engine function on p4-7..p4-9.
++
++uci -q batch <<-EOF
++	set system.led_lan1=led
++	set system.led_lan1.name='lan1'
++	set system.led_lan1.sysfs='green:lan1'
++	set system.led_lan1.trigger='netdev'
++	set system.led_lan1.dev='lan1'
++	set system.led_lan1.mode='link tx rx'
++	commit system
++EOF
++
++/etc/init.d/led restart >/dev/null 2>&1
++
++exit 0
+diff --git a/target/linux/zte/base-files/etc/uci-defaults/98-zte-wireless-cleanup b/target/linux/zte/base-files/etc/uci-defaults/98-zte-wireless-cleanup
+new file mode 100755
+index 0000000..ac4a440
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/uci-defaults/98-zte-wireless-cleanup
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# Remove the stock duplicate "ImmortalWrt" VAPs; the per-band SSIDs are the
++# intended ones.  Runs on first boot and after a factory reset.
++uci -q delete wireless.wifinet2
++uci -q delete wireless.wifinet3
++uci commit wireless
++exit 0
+diff --git a/target/linux/zte/base-files/etc/uci-defaults/99-zte-fix-rpcd-ucode-perms b/target/linux/zte/base-files/etc/uci-defaults/99-zte-fix-rpcd-ucode-perms
+new file mode 100755
+index 0000000..a464d7d
+--- /dev/null
++++ b/target/linux/zte/base-files/etc/uci-defaults/99-zte-fix-rpcd-ucode-perms
+@@ -0,0 +1,8 @@
++#!/bin/sh
++# The package build leaves /usr/share/rpcd/ucode/* world-writable (666);
++# rpcd then refuses to load the LuCI ubus object.  Fix the modes before
++# rpcd starts.  uci-defaults removes this script after a successful run.
++for f in luci luci.client-limits luci.wireguard; do
++	[ -f "/usr/share/rpcd/ucode/$f" ] && chmod 644 "/usr/share/rpcd/ucode/$f"
++done
++exit 0
+diff --git a/target/linux/zte/base-files/usr/sbin/led-panel-scan b/target/linux/zte/base-files/usr/sbin/led-panel-scan
+new file mode 100755
+index 0000000..cc0f2c4
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/sbin/led-panel-scan
+@@ -0,0 +1,122 @@
++#!/bin/sh
++# F7615UV3b front panel LED scanner (ZX279133, p0 lines)
++#   power : 513 low, 514 high
++#   wlan  : 512 high, 514 low
++#   los   : red, 515 high / 517 low (steady, holds 100% duty)
++#   phone : 515 high, 516 low
++# power and wlan share line 514, so they alternate; all other lamps are
++# driven independently at full duty.
++A=512
++B=513
++C=514
++E=515
++F=516
++G=517
++
++for g in $A $B $C $E $F $G; do
++	[ -d /sys/class/gpio/gpio$g ] || echo $g > /sys/class/gpio/export
++	echo in > /sys/class/gpio/gpio$g/direction
++done
++
++set_los() {
++	if [ "$LOS" = 1 ]; then
++		# los lamp (red): 515 high / 517 low, held at full duty
++		echo out > /sys/class/gpio/gpio$E/direction
++		echo 1 > /sys/class/gpio/gpio$E/value
++		echo out > /sys/class/gpio/gpio$G/direction
++		echo 0 > /sys/class/gpio/gpio$G/value
++	else
++		echo in > /sys/class/gpio/gpio$G/direction
++		echo in > /sys/class/gpio/gpio$E/direction
++	fi
++}
++
++# los detection is enabled by default, can be turned off in LuCI (led-panel)
++los_enabled() {
++	det=$(uci -q get led-panel.main.los_detect 2>/dev/null)
++	[ -z "$det" ] && det=1
++	[ "$det" = 1 ]
++}
++
++# background LOS poller (avoid stalling the scan)
++# prefer DDM rx power (works in any PON mode); fall back to status LOS bit
++(
++	while :; do
++		if ! los_enabled; then
++			echo "LOS=0" > /tmp/led-los
++			sleep 2
++			continue
++		fi
++		rx=$(zte-ponctl ddm 2>/dev/null | grep -o "rx_power_dbm=[-0-9.]*" | head -1 | cut -d= -f2)
++		if [ -n "$rx" ]; then
++			los=0
++			awk "BEGIN{exit !($rx <= -30)}" 2>/dev/null && los=1
++			echo "LOS=$los" > /tmp/led-los
++		else
++			zte-ponctl status 2>/dev/null | grep -o "LOS=[01]" | head -1 > /tmp/led-los
++		fi
++		sleep 2
++	done
++) &
++
++WLAN=1
++LOS=0
++PHONE=0
++i=0
++echo out > /sys/class/gpio/gpio$C/direction
++echo 0 > /sys/class/gpio/gpio$C/value
++set_los
++while :; do
++	if [ "$WLAN" = 1 ]; then
++		# power phase: B low / C high
++		echo in > /sys/class/gpio/gpio$A/direction
++		echo out > /sys/class/gpio/gpio$B/direction
++		echo 0 > /sys/class/gpio/gpio$B/value
++		echo 1 > /sys/class/gpio/gpio$C/value
++		usleep 4000
++		# wlan phase: A high / C low
++		echo in > /sys/class/gpio/gpio$B/direction
++		echo out > /sys/class/gpio/gpio$A/direction
++		echo 1 > /sys/class/gpio/gpio$A/value
++		echo 0 > /sys/class/gpio/gpio$C/value
++		usleep 4000
++	else
++		# wlan off: power steady at full duty
++		echo in > /sys/class/gpio/gpio$A/direction
++		echo out > /sys/class/gpio/gpio$B/direction
++		echo 0 > /sys/class/gpio/gpio$B/value
++		echo 1 > /sys/class/gpio/gpio$C/value
++		usleep 4000
++	fi
++	if [ "$PHONE" = 1 ]; then
++		echo in > /sys/class/gpio/gpio$A/direction
++		echo in > /sys/class/gpio/gpio$B/direction
++		echo out > /sys/class/gpio/gpio$E/direction
++		echo 1 > /sys/class/gpio/gpio$E/value
++		echo out > /sys/class/gpio/gpio$F/direction
++		echo 0 > /sys/class/gpio/gpio$F/value
++		usleep 4000
++		set_los
++	fi
++	i=$((i+1))
++	if [ $((i % 20)) -eq 0 ]; then
++		f=
++		[ -e /sys/class/net/ra0 ] && f=$(cat /sys/class/net/ra0/flags)
++		[ -z "$f" ] && [ -e /sys/class/net/rax0 ] && f=$(cat /sys/class/net/rax0/flags)
++		if [ -n "$f" ]; then
++			n=$(printf "%d" "$f" 2>/dev/null || echo 0)
++			[ $((n & 1)) -eq 1 ] && WLAN=1 || WLAN=0
++		else
++			WLAN=0
++		fi
++		if los_enabled; then
++			[ "$(cat /tmp/led-los 2>/dev/null)" = "LOS=1" ] && newlos=1 || newlos=0
++		else
++			newlos=0
++		fi
++		if [ "$newlos" != "$LOS" ]; then
++			LOS=$newlos
++			set_los
++		fi
++	fi
++done
+diff --git a/target/linux/zte/base-files/usr/sbin/mesh-ctl b/target/linux/zte/base-files/usr/sbin/mesh-ctl
+new file mode 100755
+index 0000000..4e725bd
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/sbin/mesh-ctl
+@@ -0,0 +1,364 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# mesh-ctl - ZTE F7615UV3b vendor-WDS mesh helper.
++#
++# Uses the MediaTek mt_wifi WDS repeater mode (WdsEnable=3) on the selected
++# backhaul band.  Every node lists its peers' backhaul MAC addresses; the
++# generated .dat profile creates wds0..wds7 (2.4 GHz) / wdsx0..wdsx7 (5 GHz)
++# which zte-mtwifi-dat bridges into br-lan.
++#
++# Commands: get | set <k> <v> | add <mac> [note] | remove <mac> |
++#           peers | sync | apply | status
++
++. /lib/functions.sh
++
++DAT_BIN="/usr/sbin/zte-mtwifi-dat"
++CFG="mesh"
++
++valid_mac() {
++	case "$1" in
++	[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f])
++		return 0
++		;;
++	esac
++	return 1
++}
++
++upper() { echo "$1" | tr 'a-f' 'A-F'; }
++
++get_opt() { uci -q get "${CFG}.main.$1"; }
++
++cmd_get() {
++	local k
++	for k in enabled role backhaul port sync ieee80211k ieee80211r ieee80211v; do
++		echo "${k}=$(get_opt "$k")"
++	done
++	echo "key_set=$([ -n "$(get_opt key)" ] && echo 1 || echo 0)"
++}
++
++cmd_set() {
++	local k="$1" v="$2"
++	case "$k" in
++	enabled|sync|ieee80211k|ieee80211r|ieee80211v)
++		case "$v" in 0|1) ;; *) echo "error=value"; return 2 ;; esac ;;
++	role)
++		case "$v" in main|sub) ;; *) echo "error=value"; return 2 ;; esac ;;
++	backhaul)
++		case "$v" in wired|2g|5g) ;; *) echo "error=value"; return 2 ;; esac ;;
++	port)
++		case "$v" in lan1|lan2|lan3|lan4) ;; *) echo "error=value"; return 2 ;; esac ;;
++	key)
++		[ ${#v} -le 63 ] || { echo "error=value"; return 2; } ;;
++	*)
++		echo "error=key"
++		return 2
++		;;
++	esac
++	uci -q set "${CFG}.main.${k}=${v}" || { echo "error=uci"; return 2; }
++	uci -q commit "$CFG"
++	echo "ok"
++}
++
++cmd_add() {
++	local mac note sid dup=""
++	mac="$(upper "$1")"
++	note="$2"
++	valid_mac "$mac" || { echo "error=invalid_mac"; return 2; }
++
++	config_load "$CFG"
++	_chk_dup() {
++		local m
++		config_get m "$1" mac ""
++		[ -n "$m" ] && [ "$(upper "$m")" = "$mac" ] && dup="1"
++	}
++	config_foreach _chk_dup peer
++	[ -n "$dup" ] && { echo "error=duplicate"; return 3; }
++
++	sid="$(uci -q add "${CFG}" peer)" || { echo "error=uci"; return 2; }
++	uci -q set "${CFG}.${sid}.mac=${mac}"
++	[ -n "$note" ] && uci -q set "${CFG}.${sid}.note=${note}"
++	uci -q commit "$CFG"
++	echo "ok"
++}
++
++cmd_remove() {
++	local mac sid=""
++	mac="$(upper "$1")"
++	valid_mac "$mac" || { echo "error=invalid_mac"; return 2; }
++
++	config_load "$CFG"
++	_find_peer() {
++		local m
++		config_get m "$1" mac ""
++		[ -n "$m" ] && [ "$(upper "$m")" = "$mac" ] && sid="$1"
++	}
++	config_foreach _find_peer peer
++	[ -n "$sid" ] || { echo "error=not_found"; return 3; }
++
++	uci -q delete "${CFG}.${sid}"
++	uci -q commit "$CFG"
++	echo "ok"
++}
++
++cmd_peers() {
++	config_load "$CFG"
++	_peer_row() {
++		local m n
++		config_get m "$1" mac ""
++		[ -n "$m" ] || return
++		config_get n "$1" note ""
++		echo "${m}|${n}"
++	}
++	config_foreach _peer_row peer
++}
++
++# Find the wifi-device section of a band (2g/5g), echo its name.
++find_band_dev() {
++	local band="$1" dev=""
++	config_load wireless
++	_fbd() {
++		local t b
++		config_get t "$1" type
++		[ "$t" = "mtwifi" ] || return
++		config_get b "$1" band ""
++		if [ -z "$b" ]; then
++			case "$1" in
++			*1|*5g*) b="5g" ;;
++			*)       b="2g" ;;
++			esac
++		fi
++		[ "$b" = "$band" ] && [ -z "$dev" ] && dev="$1"
++	}
++	config_foreach _fbd wifi-device
++	echo "$dev"
++}
++
++# Pull SSID/PSK of the main node's backhaul-band AP and apply it locally.
++sync_pull() {
++	local key mainip resp ssid psk band dev sid=""
++	key="$(get_opt key)"
++	[ -n "$key" ] || { echo "error=nokey"; return 2; }
++
++	mainip="$(uci -q get network.lan.gateway 2>/dev/null)"
++	[ -n "$mainip" ] || mainip="192.168.2.1"
++
++	resp="$(wget -q -T 4 -O - --post-data="key=${key}" \
++		"http://${mainip}/cgi-bin/mesh-info" 2>/dev/null)" || \
++	resp="$(wget -q -T 4 -O - "http://${mainip}/cgi-bin/mesh-info?key=${key}" 2>/dev/null)"
++
++	ssid="$(echo "$resp" | sed -n 's/^ssid=//p' | head -n1)"
++	psk="$(echo "$resp"  | sed -n 's/^psk=//p'  | head -n1)"
++	band="$(echo "$resp" | sed -n 's/^band=//p' | head -n1)"
++	case "$band" in
++	2g|5g) ;;
++	*) band="$(get_opt backhaul)" ;;
++	esac
++	[ -n "$ssid" ] || { echo "error=unreachable"; return 4; }
++
++	dev="$(find_band_dev "$band")"
++	[ -n "$dev" ] || { echo "error=nodev"; return 4; }
++
++	config_load wireless
++	_find_ap() {
++		local d m dis
++		[ -n "$sid" ] && return
++		config_get d "$1" device ""
++		[ "$d" = "$dev" ] || return
++		config_get m "$1" mode "ap"
++		[ "$m" = "ap" ] || return
++		config_get_bool dis "$1" disabled 0
++		[ "$dis" = "1" ] && return
++		sid="$1"
++	}
++	config_foreach _find_ap wifi-iface
++	[ -n "$sid" ] || { echo "error=noap"; return 4; }
++
++	uci -q set "wireless.${sid}.ssid=${ssid}"
++	if [ -n "$psk" ]; then
++		uci -q set "wireless.${sid}.encryption=psk2"
++		uci -q set "wireless.${sid}.key=${psk}"
++	else
++		uci -q set "wireless.${sid}.encryption=none"
++		uci -q delete "wireless.${sid}.key"
++	fi
++	uci -q commit wireless
++	echo "ok"
++	echo "ssid=${ssid}"
++	echo "band=${band}"
++}
++
++cmd_sync() {
++	config_load "$CFG"
++	sync_pull
++}
++
++# Write 802.11k/r/v flags to every AP wifi-iface.
++apply_krv() {
++	local k="$1" r="$2" v="$3"
++	config_load wireless
++	_set_krv() {
++		local m
++		config_get m "$1" mode "ap"
++		[ "$m" = "ap" ] || return
++		uci -q set "wireless.$1.ieee80211k=${k}"
++		uci -q set "wireless.$1.ieee80211r=${r}"
++		uci -q set "wireless.$1.ieee80211v=${v}"
++	}
++	config_foreach _set_krv wifi-iface
++}
++
++# WDS peers must share the same channel: replace auto with a fixed default.
++fix_band_channel() {
++	local band="$1" dev ch
++	dev="$(find_band_dev "$band")"
++	[ -n "$dev" ] || return 0
++	ch="$(uci -q get "wireless.${dev}.channel")"
++	case "$ch" in
++	''|auto|0|*[!0-9]*)
++		[ "$band" = "2g" ] && ch=6 || ch=36
++		uci -q set "wireless.${dev}.channel=${ch}"
++		;;
++	esac
++}
++
++cmd_apply() {
++	local enabled role backhaul port key sync k r v
++	config_load "$CFG"
++	config_get_bool enabled main enabled 0
++	config_get role     main role main
++	config_get backhaul main backhaul wired
++	config_get port     main port lan1
++	config_get key      main key ""
++	config_get_bool sync main sync 1
++	config_get_bool k   main ieee80211k 1
++	config_get_bool r   main ieee80211r 1
++	config_get_bool v   main ieee80211v 1
++
++	case "$role" in main|sub) ;; *) role="main" ;; esac
++	case "$backhaul" in wired|2g|5g) ;; *) backhaul="wired" ;; esac
++	case "$port" in lan1|lan2|lan3|lan4) ;; *) port="lan1" ;; esac
++
++	if [ "$enabled" = "1" ] && [ "$backhaul" != "wired" ]; then
++		if [ ${#key} -lt 8 ] || [ ${#key} -gt 63 ]; then
++			echo "error=key_length"
++			return 2
++		fi
++	fi
++
++	uci -q set "${CFG}.main.enabled=${enabled}"
++	uci -q set "${CFG}.main.role=${role}"
++	uci -q set "${CFG}.main.backhaul=${backhaul}"
++	uci -q set "${CFG}.main.port=${port}"
++	uci -q set "${CFG}.main.sync=${sync}"
++
++	apply_krv "$k" "$r" "$v"
++
++	if [ "$enabled" = "1" ] && [ "$backhaul" != "wired" ]; then
++		fix_band_channel "$backhaul"
++	fi
++
++	# Best-effort SSID/PSK sync from the main node (sub role only).
++	if [ "$enabled" = "1" ] && [ "$role" = "sub" ] && [ "$sync" = "1" ]; then
++		sync_pull >/dev/null 2>&1
++	fi
++
++	uci -q commit "$CFG"
++	uci -q commit wireless
++
++	if [ -x "$DAT_BIN" ]; then
++		"$DAT_BIN" reload
++	else
++		wifi reload 2>/dev/null || true
++	fi
++	echo "ok"
++}
++
++cmd_status() {
++	local enabled role backhaul port wdsp="" idx=0 peer_cnt=0
++	config_load "$CFG"
++	config_get_bool enabled main enabled 0
++	config_get role     main role main
++	config_get backhaul main backhaul wired
++	config_get port     main port lan1
++
++	echo "enabled=${enabled}"
++	echo "role=${role}"
++	echo "backhaul=${backhaul}"
++	echo "key_set=$([ -n "$(get_opt key)" ] && echo 1 || echo 0)"
++
++	case "$backhaul" in
++	2g) wdsp="wds" ;;
++	5g) wdsp="wdsx" ;;
++	esac
++
++	_peer_state() {
++		local m n ifn state rx=0 now=0 prev_rx="" last_seen=""
++		local rx_file="" seen_file=""
++		config_get m "$1" mac ""
++		[ -n "$m" ] || return
++		config_get n "$1" note ""
++		state="disabled"
++		if [ "$enabled" = "1" ] && [ -n "$wdsp" ]; then
++			ifn="${wdsp}${idx}"
++			if [ -d "/sys/class/net/${ifn}" ]; then
++				rx="$(cat "/sys/class/net/${ifn}/statistics/rx_bytes" 2>/dev/null)"
++				case "$rx" in ''|*[!0-9]*) rx=0 ;; esac
++				if [ "$(cat "/sys/class/net/${ifn}/carrier" 2>/dev/null)" = "1" ]; then
++					# A WDS slot exists as soon as it is configured, so carrier
++					# alone cannot prove the peer is alive.  Track actual RX
++					# progress and treat the link as up only while the peer
++					# keeps sending traffic (60 s window).
++					now="$(date +%s)"
++					mkdir -p /tmp/mesh-status
++					rx_file="/tmp/mesh-status/${ifn}.rx"
++					seen_file="/tmp/mesh-status/${ifn}.seen"
++					prev_rx="$(cat "$rx_file" 2>/dev/null)"
++					last_seen="$(cat "$seen_file" 2>/dev/null)"
++					case "$prev_rx" in ''|*[!0-9]*) prev_rx="" ;; esac
++					case "$last_seen" in ''|*[!0-9]*) last_seen="" ;; esac
++					if [ -n "$prev_rx" ] && [ "$rx" -gt "$prev_rx" ]; then
++						last_seen="$now"
++					fi
++					echo "$rx" > "$rx_file"
++					[ -n "$last_seen" ] && echo "$last_seen" > "$seen_file"
++					if [ -n "$last_seen" ] && [ $((now - last_seen)) -le 60 ]; then
++						state="up"
++					else
++						state="down"
++					fi
++				else
++					state="down"
++				fi
++			else
++				state="absent"
++			fi
++		fi
++		peer_cnt=$((peer_cnt + 1))
++		idx=$((idx + 1))
++		echo "peer=${m}|${n}|${state}|${rx}"
++	}
++	config_foreach _peer_state peer
++
++	echo "peer_count=${peer_cnt}"
++	if [ "$backhaul" = "wired" ] && [ -d "/sys/class/net/${port}" ]; then
++		echo "port_link=$(cat "/sys/class/net/${port}/carrier" 2>/dev/null || echo 0)"
++	fi
++}
++
++case "$1" in
++get)    cmd_get ;;
++set)    cmd_set "$2" "$3" ;;
++add)    cmd_add "$2" "$3" ;;
++remove) cmd_remove "$2" ;;
++peers)  cmd_peers ;;
++sync)   cmd_sync ;;
++apply)  cmd_apply ;;
++status) cmd_status ;;
++*)
++	cat >&2 <<EOF
++Usage: $0 {get|set <k> <v>|add <mac> [note]|remove <mac>|peers|sync|apply|status}
++EOF
++	exit 1
++	;;
++esac
+diff --git a/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-led-panel.json b/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-led-panel.json
+new file mode 100644
+index 0000000..30eedab
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-led-panel.json
+@@ -0,0 +1,14 @@
++{
++	"admin/system/led-panel": {
++		"title": "面板灯",
++		"order": 60,
++		"action": {
++			"type": "view",
++			"path": "led-panel/panel"
++		},
++		"depends": {
++			"acl": [ "luci-app-led-panel" ],
++			"uci": { "led-panel": true }
++		}
++	}
++}
+diff --git a/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-mesh.json b/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-mesh.json
+new file mode 100644
+index 0000000..35964a6
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/share/luci/menu.d/luci-app-mesh.json
+@@ -0,0 +1,14 @@
++{
++	"admin/network/mesh": {
++		"title": "Mesh 组网",
++		"order": 30,
++		"action": {
++			"type": "view",
++			"path": "mesh/mesh"
++		},
++		"depends": {
++			"acl": [ "luci-app-mesh" ],
++			"uci": { "mesh": true }
++		}
++	}
++}
+diff --git a/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-led-panel.json b/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-led-panel.json
+new file mode 100644
+index 0000000..99e53a3
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-led-panel.json
+@@ -0,0 +1,11 @@
++{
++	"luci-app-led-panel": {
++		"description": "Front panel LED settings (optical signal detection switch)",
++		"read": {
++			"uci": [ "led-panel" ]
++		},
++		"write": {
++			"uci": [ "led-panel" ]
++		}
++	}
++}
+diff --git a/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-mesh.json b/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-mesh.json
+new file mode 100644
+index 0000000..33e920b
+--- /dev/null
++++ b/target/linux/zte/base-files/usr/share/rpcd/acl.d/luci-app-mesh.json
+@@ -0,0 +1,17 @@
++{
++	"luci-app-mesh": {
++		"description": "Mesh 组网（WDS 回传、对端设备、802.11k/r/v）",
++		"read": {
++			"uci": [ "mesh" ],
++			"file": {
++				"/usr/sbin/mesh-ctl": [ "exec" ]
++			}
++		},
++		"write": {
++			"uci": [ "mesh" ],
++			"file": {
++				"/usr/sbin/mesh-ctl": [ "exec" ]
++			}
++		}
++	}
++}
+diff --git a/target/linux/zte/base-files/www/cgi-bin/mesh-info b/target/linux/zte/base-files/www/cgi-bin/mesh-info
+new file mode 100755
+index 0000000..7a2e844
+--- /dev/null
++++ b/target/linux/zte/base-files/www/cgi-bin/mesh-info
+@@ -0,0 +1,79 @@
++#!/bin/sh
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# mesh-info - CGI endpoint used by sub nodes to sync the main node's
++# backhaul-band SSID/PSK.  Requires the shared Mesh key.
++
++. /lib/functions.sh
++
++echo "Content-Type: text/plain"
++echo "Cache-Control: no-store"
++echo
++
++key=""
++if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
++	len="${CONTENT_LENGTH:-0}"
++	if [ "$len" -gt 0 ] 2>/dev/null; then
++		body="$(dd bs=1 count="$len" 2>/dev/null)"
++		case "$body" in
++		key=*) key="${body#key=}" ;;
++		esac
++	fi
++else
++	qs="${QUERY_STRING:-}"
++	case "$qs" in
++	*key=*) key="${qs#*key=}" ;;
++	esac
++fi
++
++mesh_key="$(uci -q get mesh.main.key)"
++[ -n "$mesh_key" ] || { echo "error=nokey"; exit 0; }
++[ "$key" = "$mesh_key" ] || { echo "error=auth"; exit 0; }
++[ "$(uci -q get mesh.main.role)" = "main" ] || { echo "error=role"; exit 0; }
++
++band="$(uci -q get mesh.main.backhaul)"
++case "$band" in
++2g|5g) ;;
++*) echo "error=backhaul"; exit 0 ;;
++esac
++
++dev=""
++config_load wireless
++_find_dev() {
++	local t b
++	config_get t "$1" type
++	[ "$t" = "mtwifi" ] || return
++	config_get b "$1" band ""
++	if [ -z "$b" ]; then
++		case "$1" in
++		*1|*5g*) b="5g" ;;
++		*)       b="2g" ;;
++		esac
++	fi
++	[ "$b" = "$band" ] && [ -z "$dev" ] && dev="$1"
++}
++config_foreach _find_dev wifi-device
++[ -n "$dev" ] || { echo "error=nodev"; exit 0; }
++
++ssid=""
++psk=""
++found=""
++_find_ap() {
++	local d m dis
++	[ -n "$found" ] && return
++	config_get d "$1" device ""
++	[ "$d" = "$dev" ] || return
++	config_get m "$1" mode "ap"
++	[ "$m" = "ap" ] || return
++	config_get_bool dis "$1" disabled 0
++	[ "$dis" = "1" ] && return
++	config_get ssid "$1" ssid ""
++	config_get psk  "$1" key ""
++	found="1"
++}
++config_foreach _find_ap wifi-iface
++[ -n "$found" ] || { echo "error=noap"; exit 0; }
++
++echo "band=${band}"
++echo "ssid=${ssid}"
++echo "psk=${psk}"
+diff --git a/target/linux/zte/base-files/www/luci-static/resources/view/led-panel/panel.js b/target/linux/zte/base-files/www/luci-static/resources/view/led-panel/panel.js
+new file mode 100644
+index 0000000..05d0f85
+--- /dev/null
++++ b/target/linux/zte/base-files/www/luci-static/resources/view/led-panel/panel.js
+@@ -0,0 +1,22 @@
++'use strict';
++'require view';
++'require form';
++
++return view.extend({
++	render: function() {
++		var m, s, o;
++
++		m = new form.Map('led-panel', _('面板灯'),
++			_('前面板 LED 设置。'));
++
++		s = m.section(form.NamedSection, 'main', 'panel', _('光信号检测'));
++		s.anonymous = true;
++
++		o = s.option(form.Flag, 'los_detect', _('启用光信号检测'),
++			_('开启：检测光信号，无光时亮红灯，有光时熄灭。关闭：不检测，红灯不亮。'));
++		o.default = '1';
++		o.rmempty = false;
++
++		return m.render();
++	}
++});
+diff --git a/target/linux/zte/base-files/www/luci-static/resources/view/mesh/mesh.js b/target/linux/zte/base-files/www/luci-static/resources/view/mesh/mesh.js
+new file mode 100644
+index 0000000..d28ca12
+--- /dev/null
++++ b/target/linux/zte/base-files/www/luci-static/resources/view/mesh/mesh.js
+@@ -0,0 +1,183 @@
++'use strict';
++'require view';
++'require form';
++'require fs';
++'require uci';
++'require poll';
++
++function parseStatus(stdout) {
++	var st = { peers: {} };
++
++	String(stdout || '').trim().split(/\n/).forEach(function(line) {
++		var p = line.indexOf('=');
++		if (p <= 0)
++			return;
++		var k = line.substring(0, p), v = line.substring(p + 1);
++		if (k === 'peer') {
++			var f = v.split('|');
++			if (f[0])
++				st.peers[f[0].toUpperCase()] = {
++					state: f[2] || 'unknown',
++					rx: parseInt(f[3] || '0', 10) || 0
++				};
++		}
++		else {
++			st[k] = v;
++		}
++	});
++
++	return st;
++}
++
++function peerStatusHtml(state) {
++	switch (state) {
++	case 'up':
++		return '<span style="color:#2e7d32">已连接</span>';
++	case 'disabled':
++		return _('未启用');
++	case 'absent':
++		return '<span style="color:#ef6c00">等待应用</span>';
++	default:
++		return '<span style="color:#c62828">未连接</span>';
++	}
++}
++
++return view.extend({
++	load: function() {
++		var self = this;
++
++		return fs.exec('/usr/sbin/mesh-ctl', [ 'status' ]).then(function(res) {
++			self.status = parseStatus(res.stdout);
++		}).catch(function() {
++			self.status = { peers: {} };
++		});
++	},
++
++	render: function() {
++		var m, s, o, self = this;
++
++		m = new form.Map('mesh', _('Mesh 组网'),
++			_('基于 WDS 的多节点组网。回传使用 WPA2-PSK 加密，各节点需设置相同的回传信道与 Mesh 密钥。'));
++
++		s = m.section(form.NamedSection, 'main', 'mesh', _('组网设置'));
++		s.anonymous = true;
++
++		o = s.option(form.Flag, 'enabled', _('启用 Mesh 组网'));
++		o.default = '0';
++		o.rmempty = false;
++
++		o = s.option(form.ListValue, 'role', _('节点角色'));
++		o.value('main', _('主节点（接入光猫/上级路由）'));
++		o.value('sub', _('子节点（扩展覆盖）'));
++		o.default = 'main';
++		o.rmempty = false;
++
++		o = s.option(form.ListValue, 'backhaul', _('回传方式'));
++		o.value('wired', _('有线回传'));
++		o.value('2g', _('无线 2.4 GHz'));
++		o.value('5g', _('无线 5 GHz'));
++		o.default = 'wired';
++		o.rmempty = false;
++
++		o = s.option(form.ListValue, 'port', _('有线回传端口'),
++			_('用于显示有线回传链路的连接状态。'));
++		o.value('lan1', 'LAN1');
++		o.value('lan2', 'LAN2');
++		o.value('lan3', 'LAN3');
++		o.value('lan4', 'LAN4');
++		o.default = 'lan1';
++		o.depends('backhaul', 'wired');
++
++		o = s.option(form.Value, 'key', _('Mesh 密钥'),
++			_('无线回传的 WPA2-PSK 密钥，8-63 位字符，主节点与子节点必须一致。'));
++		o.password = true;
++		o.placeholder = _('8-63 位字符');
++		o.rmempty = false;
++		o.depends('backhaul', '2g');
++		o.depends('backhaul', '5g');
++		o.validate = function(section_id, value) {
++			if (!value)
++				return true;
++			if (value.length < 8 || value.length > 63)
++				return _('密钥长度需为 8-63 位');
++			return true;
++		};
++
++		o = s.option(form.Flag, 'sync', _('同步主节点 Wi-Fi 名称与密码'),
++			_('子节点应用时尝试从主节点获取回传频段的 SSID 与密码（主节点需在线且可达）。'));
++		o.default = '1';
++		o.depends('role', 'sub');
++
++		o = s.option(form.Flag, 'ieee80211k', _('802.11k 邻居报告'),
++			_('帮助客户端快速发现邻近接入点。'));
++		o.default = '1';
++		o.rmempty = false;
++
++		o = s.option(form.Flag, 'ieee80211r', _('802.11r 快速漫游'),
++			_('启用 FT 快速切换，减少漫游断线时间。'));
++		o.default = '1';
++		o.rmempty = false;
++
++		o = s.option(form.Flag, 'ieee80211v', _('802.11v 无线网络管理'),
++			_('允许接入点引导客户端切换到更合适的节点。'));
++		o.default = '1';
++		o.rmempty = false;
++
++		s = m.section(form.TypedSection, 'peer', _('回传对端设备'),
++			_('主节点填写子节点的回传 MAC；子节点填写主节点的 MAC。无线回传时链路会显示在下方状态中。'));
++		s.anonymous = true;
++		s.addremove = true;
++
++		o = s.option(form.Value, 'mac', _('对端 MAC 地址'));
++		o.placeholder = 'AA:BB:CC:DD:EE:FF';
++		o.rmempty = false;
++		o.validate = function(section_id, value) {
++			if (!/^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(value))
++				return _('MAC 地址格式无效');
++			return true;
++		};
++
++		o = s.option(form.Value, 'note', _('备注'));
++		o.placeholder = _('可选');
++
++		o = s.option(form.DummyValue, '_link', _('链路状态'));
++		o.rawhtml = true;
++		o.cfgvalue = function(section_id) {
++			var mac = (uci.get('mesh', section_id, 'mac') || '').toUpperCase();
++			var info = (self.status && self.status.peers) ? self.status.peers[mac] : null;
++
++			if (!info)
++				return '-';
++
++			return '<span class="mesh-link" data-mac="%s">%s</span>'
++				.format(mac, peerStatusHtml(info.state));
++		};
++
++		m.handleSaveApply = function(ev, mode) {
++			var done = function() {
++				document.removeEventListener('uci-applied', done);
++				fs.exec('/usr/sbin/mesh-ctl', [ 'apply' ]);
++			};
++
++			document.addEventListener('uci-applied', done);
++
++			return this.super('handleSaveApply', [ ev, mode ]);
++		};
++
++		return m.render().then(function(mapEl) {
++			poll.add(function() {
++				return fs.exec('/usr/sbin/mesh-ctl', [ 'status' ]).then(function(res) {
++					var st = parseStatus(res.stdout);
++
++					document.querySelectorAll('span.mesh-link').forEach(function(el) {
++						var mac = (el.getAttribute('data-mac') || '').toUpperCase();
++						var info = st.peers[mac];
++						el.innerHTML = info ? peerStatusHtml(info.state) : '-';
++					});
++				}).catch(function() {});
++			}, 10);
++
++			return mapEl;
++		});
++	}
++});
+diff --git a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615uv3b.dts b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615uv3b.dts
+index a4697b7..7a3c4a0 100644
+--- a/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615uv3b.dts
++++ b/target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-zte-f7615uv3b.dts
+@@ -23,7 +23,7 @@
+  *                0x01700000..0x02700000  kernel         16 MiB (bare FIT at OEM kernel1 start)
+  *                0x02700000..0x0ff00000  ubi           216 MiB (linux,ubi: rootfs + rootfs_data)
+  *                0x0ff00000..0x10000000  bbt_reserved    1 MiB (RO, excluded by OEM plugin_data)
+- *  - Ethernet: 1x 2.5GbE at MDIO0 PHY 1 -> XMAC0/XPCS0 (hardware reset on gpio0.8
++ *  - Ethernet: 1x 2.5GbE at MDIO0 PHY 1 -> XMAC0/XPCS0 (hardware reset on gpio1.0
+  *              -> lan1): Realtek RTL8221B/RTL8226B (C45, OEM rlt8226b.ko
+  *              .data+0x4 = 0x01) or ZTE ZX279051 (alternate BOM, MMD 7.2 =
+  *              0x84b9, auto-detected by C45 fallback in phy_device.c).
+@@ -58,42 +58,22 @@
+ 		     "zte,zx279133";
+ 
+ 	/*
+-	 * Front-panel Ethernet socket LEDs (verified on hardware, PR #123).
+-	 * Plain SoC GPIOs on bank 4 wired active-low (gpio4.2..gpio4.5 ->
+-	 * LAN1..LAN4); bound automatically to lan1..lan4 by /etc/board.d/01_leds.
+-	 * PON, LOS and WLAN lamps are not reachable on this bank and retain
+-	 * their power-on state.
++	 * The SoC gpio4 bank maps to p4-4..p4-9 only (gpio4.0..gpio4.5).
++	 * p4-2/p4-3 belong to the PCIe0 sideband and p4-4/p4-5 to PCIe1;
++	 * those four pins must never be requested as GPIO LEDs.  p4-6 is
++	 * the 2.5G (LAN1) socket LED, active low; p4-7..p4-9 are the three
++	 * 1G LAN LEDs and keep the OEM LED-engine function.
+ 	 */
+ 	leds {
+ 		compatible = "gpio-leds";
+ 
+-		led-lan1 {
+-			color = <LED_COLOR_ID_GREEN>;
+-			function = "lan1";
++		led_lan1: led-lan1 {
+ 			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
+-			default-state = "off";
+-		};
+-
+-		led-lan2 {
+ 			color = <LED_COLOR_ID_GREEN>;
+-			function = "lan2";
+-			gpios = <&gpio4 3 GPIO_ACTIVE_LOW>;
+-			default-state = "off";
+-		};
+-
+-		led-lan3 {
+-			color = <LED_COLOR_ID_GREEN>;
+-			function = "lan3";
+-			gpios = <&gpio4 4 GPIO_ACTIVE_LOW>;
++			function = "lan1";
+ 			default-state = "off";
+ 		};
+ 
+-		led-lan4 {
+-			color = <LED_COLOR_ID_GREEN>;
+-			function = "lan4";
+-			gpios = <&gpio4 5 GPIO_ACTIVE_LOW>;
+-			default-state = "off";
+-		};
+ 	};
+ 
+ 	reserved-memory {
+@@ -149,8 +129,8 @@
+  * OEM bspdriver.ko (i2c_setup @ 0xde8, OPTICAL_BUS_ID = 1) binds the optical
+  * BOSA management bus to SoC I2C1 pads p0-8 (gpio0.9 = SCL) / p0-9
+  * (gpio0.10 = SDA). Overriding &pon_i2c preserves the i2c0 / i2c-pon bus name
+- * auto-discovered by zte_find_pon_i2c_bus() while freeing gpio0.8 for the
+- * RTL8221B hardware reset line.
++ * auto-discovered by zte_find_pon_i2c_bus() while keeping gpio0.8 free;
++ * the RTL8221B hardware reset is gpio1.0.
+  */
+ &pon_i2c {
+ 	scl-gpios = <&gpio0 9 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+@@ -162,15 +142,21 @@
+ };
+ 
+ &mdio0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&mdio0_pins>;
++	status = "okay";
++
+ 	/*
+-	 * 2.5GbE PHY at MDIO0 address 1 with bus-level active-low hardware
+-	 * reset on gpio0.8 (p0-7). Realtek RTL8221B/RTL8226B probes natively
+-	 * via Clause 45; alternate ZTE ZX279051 BOM batches (MMD 7.2 = 0x84b9)
+-	 * are auto-detected by the C45 fallback in phy_device.c.
++	 * 2.5GbE PHY at MDIO0 address 1 (XMAC0/XPCS0 -> lan1).  PHY_RST is
++	 * gpio1.0 (p1-0), active-low, exactly like the G7615 family.
++	 * gpio0.8 (p0-7) is reserved for the upstream PON I2C bus, not the
++	 * PHY reset.  RTL8221B/RTL8226B probes via Clause 45; alternate ZTE
++	 * ZX279051 BOM batches are auto-detected by the C22 fallback.
++	 *
++	 * Do not attach reset-gpios here: the MDIO core's reset pulse at
++	 * probe time also disturbs the MT7916 PCIe bring-up, so the line is
++	 * released early by the gpio1 hog below instead.
+ 	 */
+-	reset-gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+-	reset-delay-us = <50000>;
+-	reset-post-delay-us = <300000>;
+ 
+ 	phy_25g: ethernet-phy@1 {
+ 		compatible = "ethernet-phy-ieee802.3-c45";
+@@ -182,6 +168,20 @@
+ 	status = "disabled";
+ };
+ 
++/*
++ * Release the 2.5G PHY reset (gpio1.0, active-low) before the MDIO bus
++ * probes.  A late reset pulse from the MDIO core prevents the MT7916
++ * PCIe endpoints from training, so keep the line high from early boot.
++ */
++&gpio1 {
++	phy_25g_reset_hog: phy-25g-reset-hog {
++		gpio-hog;
++		gpios = <0 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "phy-25g-reset";
++	};
++};
++
+ &nppt {
+ 	label = "lan1";
+ 	phy-handle = <&phy_25g>;
+@@ -298,6 +298,17 @@
+ };
+ 
+ &pcie0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pcie0_pins>;
++	zte,wifi-reset-delay-ms = <6000>;
++	clocks = <&topcrm ZX279133_TOPCRM_CLK_PCIE_PCLK>,
++		 <&topcrm ZX279133_TOPCRM_CLK_PCIE_CCI_ACLK>,
++		 <&topcrm ZX279133_TOPCRM_CLK_PCIE_REF>;
++	clock-names = "pclk", "cci_aclk", "ref";
++	assigned-clocks = <&topcrm ZX279133_TOPCRM_CLK_PCIE_40M>,
++			  <&topcrm ZX279133_TOPCRM_CLK_PCIE_REF>;
++	assigned-clock-parents = <0>, <&topcrm ZX279133_TOPCRM_CLK_PCIE_40M>;
++	assigned-clock-rates = <40000000>;
+ 	status = "okay";
+ };
+ 
+@@ -306,6 +317,17 @@
+ };
+ 
+ &pcie1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pcie1_pins>;
++	max-link-speed = <1>;
++	clocks = <&topcrm ZX279133_TOPCRM_CLK_PCIE_PCLK>,
++		 <&topcrm ZX279133_TOPCRM_CLK_PCIE_CCI_ACLK>,
++		 <&topcrm ZX279133_TOPCRM_CLK_PCIE_REF>;
++	clock-names = "pclk", "cci_aclk", "ref";
++	assigned-clocks = <&topcrm ZX279133_TOPCRM_CLK_PCIE_40M>,
++			  <&topcrm ZX279133_TOPCRM_CLK_PCIE_REF>;
++	assigned-clock-parents = <0>, <&topcrm ZX279133_TOPCRM_CLK_PCIE_40M>;
++	assigned-clock-rates = <40000000>;
+ 	status = "okay";
+ };
+ 
+diff --git a/target/linux/zte/patches-7.3/242-pci-zx279133-pcie.patch b/target/linux/zte/patches-7.3/242-pci-zx279133-pcie.patch
+index da1fe7e..914ddb1 100644
+--- a/target/linux/zte/patches-7.3/242-pci-zx279133-pcie.patch
++++ b/target/linux/zte/patches-7.3/242-pci-zx279133-pcie.patch
+@@ -37,7 +37,7 @@ Wi-Fi-populated board device trees.
+  # pci_root.c driver but don't support standard ECAM config access.
+ --- /dev/null
+ +++ b/drivers/pci/controller/dwc/pcie-zx279133.c
+-@@ -0,0 +1,1282 @@
++@@ -0,0 +1,1438 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * PCIe Root Complex and MSI controller driver for ZTE ZX279133 / ZX279132 SoCs
+@@ -58,6 +58,7 @@ Wi-Fi-populated board device trees.
+ +#include <linux/bitfield.h>
+ +#include <linux/bitops.h>
+ +#include <linux/delay.h>
+++#include <linux/gpio/consumer.h>
+ +#include <linux/init.h>
+ +#include <linux/interrupt.h>
+ +#include <linux/io.h>
+@@ -76,6 +77,7 @@ Wi-Fi-populated board device trees.
+ +#include <linux/of_platform.h>
+ +#include <linux/pci.h>
+ +#include <linux/platform_device.h>
+++#include <linux/property.h>
+ +#include <linux/reset.h>
+ +#include <linux/slab.h>
+ +#include <linux/spinlock.h>
+@@ -165,6 +167,8 @@ Wi-Fi-populated board device trees.
+ +	struct clk		*cci_aclk;
+ +	struct clk		*ref_clk;
+ +	struct reset_control	*phy_rst;
+++	struct gpio_desc	*wifi_rst;
+++	u32			wifi_reset_delay_ms;
+ +	phys_addr_t		csr_phys;
+ +	phys_addr_t		msi_phys;
+ +	u32			perst_off;
+@@ -829,6 +833,17 @@ Wi-Fi-populated board device trees.
+ +	val = readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
+ +	writel(val & ~ZX_SYS_PERST_RELEASE, pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
+ +
+++	/*
+++	 * F7615: the stock U-Boot gives the MT7916 several seconds to come
+++	 * out of reset before PCIe training (GPIO 66 low).  p4-6 is shared
+++	 * with the 2.5G socket LED on this board, so the delay is kept but
+++	 * the pin belongs to the LED driver (zte,wifi-reset-delay-ms).
+++	 */
+++	if (pcie->wifi_rst)
+++		gpiod_set_value(pcie->wifi_rst, 1);
+++	if (pcie->wifi_reset_delay_ms)
+++		msleep(pcie->wifi_reset_delay_ms);
+++
+ +	/* Pulse TOPCRM + 0x60 BIT(6) low 500 us -> high 500 us */
+ +	zx279133_pcie_phy_reset_pulse(pcie, 0, 0);
+ +
+@@ -837,6 +852,9 @@ Wi-Fi-populated board device trees.
+ +	val = readl(pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
+ +	writel(val | ZX_SYS_PERST_RELEASE, pcie->sys_base + ZX_SYS_PCIE_2000_PERST);
+ +
+++	if (pcie->wifi_rst)
+++		gpiod_set_value(pcie->wifi_rst, 0);
+++
+ +	/* Keep LTSSM disabled on this RC until start_link() */
+ +	val = readl(pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
+ +	writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
+@@ -1001,6 +1019,15 @@ Wi-Fi-populated board device trees.
+ +	if (!zx279133_pcie_link_up(pci)) {
+ +		zx279133_pcie_config_dbi_lanes(pcie);
+ +
+++		/*
+++		 * Cold boot: the endpoint's PCIe core needs about two
+++		 * seconds after PERST# release before it answers TS1.
+++		 * Starting LTSSM too early leaves the link stuck in
+++		 * Polling.Compliance until the next reset.
+++		 */
+++		if (zx279133_phy_cold_boot)
+++			msleep(2000);
+++
+ +		/* Enable true hardware LTSSM (CSR + 0x1008 BIT(11)) */
+ +		val = readl(pcie->csr_base + ZX_PCIE_CSR_APP_CTRL);
+ +		writel(val | ZX_PCIE_CSR_LTSSM_EN,
+@@ -1116,6 +1143,104 @@ Wi-Fi-populated board device trees.
+ +	return 0;
+ +}
+ +
+++static struct gpio_desc *zx279133_wifi_rst_shared;
+++
+++static bool zx279133_csr_link_up(phys_addr_t csr_phys)
+++{
+++	void __iomem *csr = ioremap(csr_phys, 0x2000);
+++	bool up;
+++
+++	if (!csr)
+++		return false;
+++
+++	up = !!(readl(csr + ZX_PCIE_CSR_LINK_STATUS) &
+++		ZX_PCIE_CSR_RDLH_XMLH_UP);
+++	iounmap(csr);
+++
+++	return up;
+++}
+++
+++static void zx279133_pcie_recover_links(void)
+++{
+++	void __iomem *csr0 = ioremap(0x15200000, 0x2000);
+++	void __iomem *csr1 = ioremap(0x15202000, 0x2000);
+++	void __iomem *sys = ioremap(0x10e00000, 0x100);
+++	u32 val;
+++	bool up0, up1, pulse_chip;
+++
+++	if (!csr0 || !csr1 || !sys)
+++		goto out;
+++
+++	up0 = !!(readl(csr0 + ZX_PCIE_CSR_LINK_STATUS) &
+++		 ZX_PCIE_CSR_RDLH_XMLH_UP);
+++	up1 = !!(readl(csr1 + ZX_PCIE_CSR_LINK_STATUS) &
+++		 ZX_PCIE_CSR_RDLH_XMLH_UP);
+++	/*
+++	 * Only reset controllers whose link never came up.  Touching the
+++	 * shared MTK reset line while the other endpoint is already
+++	 * booting corrupts its firmware load, so pulse it only when both
+++	 * links are down.
+++	 */
+++	pulse_chip = !up0 && !up1;
+++
+++	if (!up0) {
+++		val = readl(csr0 + ZX_PCIE_CSR_APP_CTRL);
+++		writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
+++		       csr0 + ZX_PCIE_CSR_APP_CTRL);
+++		val = readl(sys + ZX_SYS_PCIE0_PERST);
+++		writel(val & ~ZX_SYS_PERST_RELEASE,
+++		       sys + ZX_SYS_PCIE0_PERST);
+++	}
+++	if (!up1) {
+++		val = readl(csr1 + ZX_PCIE_CSR_APP_CTRL);
+++		writel(val & ~ZX_PCIE_CSR_LTSSM_EN,
+++		       csr1 + ZX_PCIE_CSR_APP_CTRL);
+++		val = readl(sys + ZX_SYS_PCIE_2000_PERST);
+++		writel(val & ~ZX_SYS_PERST_RELEASE,
+++		       sys + ZX_SYS_PCIE_2000_PERST);
+++	}
+++	if (pulse_chip && zx279133_wifi_rst_shared)
+++		gpiod_set_value(zx279133_wifi_rst_shared, 1);
+++
+++	msleep(1000);
+++
+++	if (!up0) {
+++		val = readl(sys + ZX_SYS_PCIE0_PERST);
+++		writel(val | ZX_SYS_PERST_RELEASE,
+++		       sys + ZX_SYS_PCIE0_PERST);
+++	}
+++	if (!up1) {
+++		val = readl(sys + ZX_SYS_PCIE_2000_PERST);
+++		writel(val | ZX_SYS_PERST_RELEASE,
+++		       sys + ZX_SYS_PCIE_2000_PERST);
+++	}
+++	if (pulse_chip && zx279133_wifi_rst_shared)
+++		gpiod_set_value(zx279133_wifi_rst_shared, 0);
+++
+++	msleep(500);
+++
+++	if (!up0) {
+++		val = readl(csr0 + ZX_PCIE_CSR_APP_CTRL);
+++		writel(val | ZX_PCIE_CSR_LTSSM_EN,
+++		       csr0 + ZX_PCIE_CSR_APP_CTRL);
+++	}
+++	if (!up1) {
+++		val = readl(csr1 + ZX_PCIE_CSR_APP_CTRL);
+++		writel(val | ZX_PCIE_CSR_LTSSM_EN,
+++		       csr1 + ZX_PCIE_CSR_APP_CTRL);
+++	}
+++
+++	msleep(300);
+++
+++out:
+++	if (csr0)
+++		iounmap(csr0);
+++	if (csr1)
+++		iounmap(csr1);
+++	if (sys)
+++		iounmap(sys);
+++}
+++
+ +static int zx279133_pcie_probe(struct platform_device *pdev)
+ +{
+ +	struct device *dev = &pdev->dev;
+@@ -1196,6 +1321,16 @@ Wi-Fi-populated board device trees.
+ +	if (!pcie->sys_base)
+ +		return -ENOMEM;
+ +
+++	pcie->wifi_rst = devm_gpiod_get_optional(dev, "wifi-reset",
+++						 GPIOD_OUT_LOW);
+++	if (IS_ERR(pcie->wifi_rst))
+++		return dev_err_probe(dev, PTR_ERR(pcie->wifi_rst),
+++				     "failed to get Wi-Fi reset GPIO\n");
+++	if (pcie->wifi_rst)
+++		zx279133_wifi_rst_shared = pcie->wifi_rst;
+++	device_property_read_u32(dev, "zte,wifi-reset-delay-ms",
+++				 &pcie->wifi_reset_delay_ms);
+++
+ +	res = zx_get_mem_resource(pdev, "top", "Top");
+ +	if (!res)
+ +		return dev_err_probe(dev, -ENODEV, "missing top reg\n");
+@@ -1264,13 +1399,34 @@ Wi-Fi-populated board device trees.
+ +		return ret;
+ +
+ +	/*
+++	 * Cold boot: link training can be flaky.  pcie1 probes last, so both
+++	 * controllers are initialized here; if either RC failed to reach L0,
+++	 * re-pulse PERST + the MTK reset line and retrain.
+++	 */
+++	if (pcie->perst_off == ZX_SYS_PCIE_2000_PERST) {
+++		int i;
+++
+++		for (i = 0; i < 3; i++) {
+++			if (zx279133_csr_link_up(0x15200000) &&
+++			    zx279133_csr_link_up(0x15202000))
+++				break;
+++			dev_info(dev, "PCIe link down, retraining (%d/3)\n",
+++				 i + 1);
+++			zx279133_pcie_recover_links();
+++		}
+++	}
+++
+++	/*
+ +	 * On cold boot, slow Wi-Fi endpoint training may complete just after
+-+	 * initial bus scan; rescan once safely under lock.
+++	 * initial bus scan; rescan safely under lock.
+ +	 */
+ +	if (zx279133_phy_cold_boot &&
+-+	    pci->pp.bridge && pci->pp.bridge->bus &&
+-+	    zx279133_pcie_link_up(pci)) {
+++	    pci->pp.bridge && pci->pp.bridge->bus) {
+++		struct pci_bus *bus0 = pci_find_bus(0, 0);
+++
+ +		pci_lock_rescan_remove();
+++		if (bus0)
+++			pci_rescan_bus(bus0);
+ +		pci_rescan_bus(pci->pp.bridge->bus);
+ +		pci_unlock_rescan_remove();
+ +	}

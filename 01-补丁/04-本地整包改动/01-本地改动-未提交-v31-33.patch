@@ -1,0 +1,29 @@
+diff --git a/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat b/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
+index b662b8e..bf52785 100755
+--- a/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
++++ b/package/zte/zte-mtwifi-support/files/zte-mtwifi-dat
+@@ -102,7 +102,7 @@ country_to_region_2g() {
+ country_to_region_5g() {
+ 	case "$1" in
+ 	CN|TW|HK|SG) echo 0 ;;
+-	US|CA)       echo 10 ;;
++	US|CA)       echo 2 ;;
+ 	JP)          echo 9 ;;
+ 	DE|GB|FR|EU) echo 1 ;;
+ 	*)           echo 0 ;;
+@@ -452,6 +452,15 @@ gen_band_dat() {
+ 	local reg2g reg5g
+ 	reg2g="$(country_to_region_2g "$country")"
+ 	reg5g="$(country_to_region_5g "$country")"
++	# US/CA 分档：160MHz 只用 36-64（可组成 160，CAC 65 秒）；
++	# 80MHz 及以下用 149-165（非 DFS，无 CAC 等待）。
++	if [ "$target_band" = "5g" ] && { [ "$country" = "US" ] || [ "$country" = "CA" ]; }; then
++		if [ "$vht_bw" = "2" ]; then
++			reg5g=2
++		else
++			reg5g=4
++		fi
++	fi
+ 
+ 	local tmp_dat="${out_dat}.tmp"
+ 	{

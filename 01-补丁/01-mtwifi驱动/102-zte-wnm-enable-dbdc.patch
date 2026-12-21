@@ -1,0 +1,47 @@
+From: ZWRT <builder@localhost>
+Subject: [PATCH] mt_wifi: merge WNMEnable for DBDC profiles
+
+WNMEnable is parsed once from the merged DBDC profile buffer. Without a
+merge rule only the first band's value survives, so 802.11v BTM remains
+disabled on the second band. Merge the key like RRMEnable/FtSupport.
+
+---
+--- a/mt_wifi/embedded/common/multi_profile.c
++++ b/mt_wifi/embedded/common/multi_profile.c
+@@ -3770,6 +3770,20 @@
+ 	return NDIS_STATUS_SUCCESS;
+ }
+ #endif
++#ifdef CONFIG_AP_SUPPORT
++#ifdef CONFIG_DOT11V_WNM
++static INT multi_profile_merge_wnm(
++	struct mpf_data *data,
++	CHAR *buf1,
++	CHAR *buf2,
++	CHAR *final)
++{
++	/*merge WNMEnable */
++	multi_profile_merge_separate("WNMEnable", buf1, buf2, final);
++	return NDIS_STATUS_SUCCESS;
++}
++#endif
++#endif
+ 
+ #ifdef DSCP_PRI_SUPPORT
+ INT multi_profile_merge_dscp_pri(
+@@ -4143,8 +4157,15 @@
+ 
+ #ifdef DOT11K_RRM_SUPPORT
+ 	if (multi_profile_merge_rrm(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)
++		return retval;
++#endif
++
++#ifdef CONFIG_AP_SUPPORT
++#ifdef CONFIG_DOT11V_WNM
++	if (multi_profile_merge_wnm(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)
+ 		return retval;
+ #endif
++#endif
+ 
+ #ifdef DSCP_PRI_SUPPORT
+ 	if (multi_profile_merge_dscp_pri(data, buf1, buf2, final) != NDIS_STATUS_SUCCESS)

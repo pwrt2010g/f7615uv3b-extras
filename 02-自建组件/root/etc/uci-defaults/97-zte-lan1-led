@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# F7615UV3b: front-panel 2.5G (LAN1) socket LED.
+# gpio4.2 -> p4-6, active low, driven by gpio-leds as "green:lan1".
+# Follow the lan1 carrier so the lamp behaves like the stock firmware.
+#
+# LAN2..LAN4 keep the OEM LED-engine function on p4-7..p4-9.
+
+uci -q batch <<-EOF
+	set system.led_lan1=led
+	set system.led_lan1.name='lan1'
+	set system.led_lan1.sysfs='green:lan1'
+	set system.led_lan1.trigger='netdev'
+	set system.led_lan1.dev='lan1'
+	set system.led_lan1.mode='link tx rx'
+	commit system
+EOF
+
+/etc/init.d/led restart >/dev/null 2>&1
+
+exit 0

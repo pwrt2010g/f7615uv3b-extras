@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Experimental: raise MT7916 EEPROM 2.4G/5G target power to 30 dBm
+# (0x3c = 60 in 0.5 dBm units). The on-board PA will saturate well
+# below this; use with caution.
+# Usage: zte-mtwifi-txpower-boost <eeprom-bin>
+
+f="$1"
+[ -f "$f" ] || exit 0
+size=$(wc -c < "$f" 2>/dev/null || echo 0)
+[ "$size" -ge 4096 ] 2>/dev/null || exit 0
+
+# 2.4G chain0/chain1: 0x441-0x442
+printf "\074\074" | dd of="$f" bs=1 seek=1089 conv=notrunc 2>/dev/null
+# 5G chain0/chain1 x 5 channel groups: 0x445-0x44e
+printf "\074\074\074\074\074\074\074\074\074\074" | dd of="$f" bs=1 seek=1093 conv=notrunc 2>/dev/null
+
+exit 0

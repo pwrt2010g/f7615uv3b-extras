@@ -1,0 +1,14 @@
+{
+	"admin/system/led-panel": {
+		"title": "面板灯",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "led-panel/panel"
+		},
+		"depends": {
+			"acl": [ "luci-app-led-panel" ],
+			"uci": { "led-panel": true }
+		}
+	}
+}

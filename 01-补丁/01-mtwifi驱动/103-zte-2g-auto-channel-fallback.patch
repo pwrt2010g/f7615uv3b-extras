@@ -1,0 +1,48 @@
+From: ZWRT <builder@localhost>
+Subject: [PATCH] mt_wifi: recover 2.4G auto channel
+
+When the auto channel scan picks a primary channel where the configured
+40MHz extension direction is invalid (e.g. ch9 with upper extension),
+cal_ht_cent_ch() fails and phy_freq_adjust() aborts, leaving the radio
+untuned and the AP without beacons. Try the opposite extension first and
+fall back to 20MHz instead of failing.
+
+---
+--- a/mt_wifi/embedded/mgmt/be_phy.c	2026-12-09 18:21:15.721024950 +0000
++++ b/mt_wifi/embedded/mgmt/be_phy.c	2026-12-09 18:21:15.759895579 +0000
+@@ -222,9 +222,32 @@
+ 			cal_cent_ch_ate(op->prim_ch, op->ext_cha, &op->cen_ch_1);
+ 		} else {
+ 			if (cal_ht_cent_ch(op->prim_ch, op->bw, op->ext_cha, &op->cen_ch_1) != TRUE) {
+-				MTWF_DBG(NULL, DBG_CAT_CHN, CATCHN_CHN, DBG_LVL_NOTICE,
+-						"%s : buggy here.\n", __func__);
+-				return FALSE;
++				UCHAR alt_cha = (op->ext_cha == EXTCHA_ABOVE) ?
++						EXTCHA_BELOW : EXTCHA_ABOVE;
++
++				/* try the opposite extension direction before giving up */
++				if (cal_ht_cent_ch(op->prim_ch, op->bw, alt_cha, &op->cen_ch_1) == TRUE) {
++					op->ext_cha = alt_cha;
++					MTWF_DBG(NULL, DBG_CAT_CHN, CATCHN_CHN, DBG_LVL_NOTICE,
++							"%s : prim_ch %d flip ext_cha to %d.\n",
++							__func__, op->prim_ch, op->ext_cha);
++				} else {
++					/* 40MHz not possible here, fall back to 20MHz */
++					MTWF_DBG(NULL, DBG_CAT_CHN, CATCHN_CHN, DBG_LVL_NOTICE,
++							"%s : prim_ch %d has no valid 40MHz cent ch, fallback to 20MHz.\n",
++							__func__, op->prim_ch);
++					op->bw = BW_20;
++					op->ht_bw = HT_BW_20;
++					op->ext_cha = EXTCHA_NONE;
++					op->cen_ch_1 = op->prim_ch;
++#ifdef DOT11_VHT_AC
++					op->vht_bw = VHT_BW_2040;
++#endif
++#ifdef DOT11_HE_AX
++					op->ap_bw = BW_20;
++					op->ap_cen_ch = op->prim_ch;
++#endif
++				}
+ 			}
+ 		}
+ 	}

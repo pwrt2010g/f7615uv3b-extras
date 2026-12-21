@@ -1,0 +1,79 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# mesh-info - CGI endpoint used by sub nodes to sync the main node's
+# backhaul-band SSID/PSK.  Requires the shared Mesh key.
+
+. /lib/functions.sh
+
+echo "Content-Type: text/plain"
+echo "Cache-Control: no-store"
+echo
+
+key=""
+if [ "${REQUEST_METHOD:-GET}" = "POST" ]; then
+	len="${CONTENT_LENGTH:-0}"
+	if [ "$len" -gt 0 ] 2>/dev/null; then
+		body="$(dd bs=1 count="$len" 2>/dev/null)"
+		case "$body" in
+		key=*) key="${body#key=}" ;;
+		esac
+	fi
+else
+	qs="${QUERY_STRING:-}"
+	case "$qs" in
+	*key=*) key="${qs#*key=}" ;;
+	esac
+fi
+
+mesh_key="$(uci -q get mesh.main.key)"
+[ -n "$mesh_key" ] || { echo "error=nokey"; exit 0; }
+[ "$key" = "$mesh_key" ] || { echo "error=auth"; exit 0; }
+[ "$(uci -q get mesh.main.role)" = "main" ] || { echo "error=role"; exit 0; }
+
+band="$(uci -q get mesh.main.backhaul)"
+case "$band" in
+2g|5g) ;;
+*) echo "error=backhaul"; exit 0 ;;
+esac
+
+dev=""
+config_load wireless
+_find_dev() {
+	local t b
+	config_get t "$1" type
+	[ "$t" = "mtwifi" ] || return
+	config_get b "$1" band ""
+	if [ -z "$b" ]; then
+		case "$1" in
+		*1|*5g*) b="5g" ;;
+		*)       b="2g" ;;
+		esac
+	fi
+	[ "$b" = "$band" ] && [ -z "$dev" ] && dev="$1"
+}
+config_foreach _find_dev wifi-device
+[ -n "$dev" ] || { echo "error=nodev"; exit 0; }
+
+ssid=""
+psk=""
+found=""
+_find_ap() {
+	local d m dis
+	[ -n "$found" ] && return
+	config_get d "$1" device ""
+	[ "$d" = "$dev" ] || return
+	config_get m "$1" mode "ap"
+	[ "$m" = "ap" ] || return
+	config_get_bool dis "$1" disabled 0
+	[ "$dis" = "1" ] && return
+	config_get ssid "$1" ssid ""
+	config_get psk  "$1" key ""
+	found="1"
+}
+config_foreach _find_ap wifi-iface
+[ -n "$found" ] || { echo "error=noap"; exit 0; }
+
+echo "band=${band}"
+echo "ssid=${ssid}"
+echo "psk=${psk}"

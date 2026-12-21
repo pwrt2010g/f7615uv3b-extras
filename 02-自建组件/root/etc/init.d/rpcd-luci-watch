@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Ensure the rpcd "luci" ucode object is registered after boot.
+# On slow/loaded boots rpcd may fail to load it; restart rpcd once if missing.
+
+START=99
+
+boot() {
+	(
+		sleep 30
+		chmod 755 /usr/share/rpcd/ucode/* 2>/dev/null
+		ubus list luci >/dev/null 2>&1 || {
+			logger -t rpcd-luci-watch "luci object missing, restarting rpcd"
+			/etc/init.d/rpcd restart
+			sleep 5
+			ubus list luci >/dev/null 2>&1 || logger -t rpcd-luci-watch "luci object still missing"
+		}
+	) &
+}
+
+start() { :; }
+stop() { :; }

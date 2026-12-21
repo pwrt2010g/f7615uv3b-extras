@@ -1,0 +1,17 @@
+{
+	"luci-app-mesh": {
+		"description": "Mesh 组网（WDS 回传、对端设备、802.11k/r/v）",
+		"read": {
+			"uci": [ "mesh" ],
+			"file": {
+				"/usr/sbin/mesh-ctl": [ "exec" ]
+			}
+		},
+		"write": {
+			"uci": [ "mesh" ],
+			"file": {
+				"/usr/sbin/mesh-ctl": [ "exec" ]
+			}
+		}
+	}
+}

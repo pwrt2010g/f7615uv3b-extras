@@ -1,0 +1,23 @@
+--- a/mt_wifi/embedded/ap/ap_cfg.c
++++ b/mt_wifi/embedded/ap/ap_cfg.c
+@@ -28,5 +28,9 @@
+ #include "rt_config.h"
+ 
++#ifdef MGMT_TXPWR_CTRL
++INT wtbl_update_pwr_offset(struct _RTMP_ADAPTER *pAd, struct wifi_dev *wdev);
++#endif
++
+ #ifdef RLM_CAL_CACHE_SUPPORT
+ #include "phy/rlm_cal_cache.h"
+ #endif /* RLM_CAL_CACHE_SUPPORT */
+--- a/mt_wifi/embedded/common/cmm_cfg.c
++++ b/mt_wifi/embedded/common/cmm_cfg.c
+@@ -25,4 +25,8 @@
+ #include "rt_config.h"
+ 
++#ifdef MGMT_TXPWR_CTRL
++INT wtbl_update_pwr_offset(struct _RTMP_ADAPTER *pAd, struct wifi_dev *wdev);
++#endif
++
+ #if (defined(TR181_SUPPORT) || defined(DATA_TXPWR_CTRL))
+ #include "hdev/hdev_basic.h"
